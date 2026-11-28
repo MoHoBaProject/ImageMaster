@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 const MODELS = [
   { id: "flux-2-klein-9b", label: "FLUX.2 klein 9B (recommended)" },
@@ -10,10 +10,12 @@ const MODELS = [
 ];
 
 const SIZES = [
-  { id: "1024x1024", label: "Square 1024x1024" },
-  { id: "1344x768", label: "Landscape 1344x768" },
-  { id: "768x1344", label: "Portrait 768x1344" },
+  { id: "1280x720", label: "16:9 (1280x720)" },
+  { id: "1024x1024", label: "1:1 (1024x1024)" },
 ];
+
+const LS_ACCOUNTS = "im_accounts";
+const LS_SELECTED = "im_account_sel";
 
 // Shrink the uploaded image to max 1024px so the request stays small
 function resizeImage(file, max = 1024) {
@@ -44,11 +46,71 @@ export default function Home() {
   const [prompt, setPrompt] = useState("");
   const [model, setModel] = useState(MODELS[0].id);
   const [size, setSize] = useState(SIZES[0].id);
+  const [accounts, setAccounts] = useState([]);
+  const [account, setAccount] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [form, setForm] = useState({ name: "", accountId: "", token: "" });
+  const [status, setStatus] = useState("idle"); // idle | checking | ok | bad
+  const [statusMsg, setStatusMsg] = useState("");
   const [file, setFile] = useState(null);
   const [preview, setPreview] = useState("");
   const [result, setResult] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    try {
+      const list = JSON.parse(localStorage.getItem(LS_ACCOUNTS) || "[]");
+      const sel = localStorage.getItem(LS_SELECTED);
+      setAccounts(list);
+      setAccount(list.some((a) => a.id === sel) ? sel : list[0]?.id || "");
+    } catch {}
+  }, []);
+
+  function selectAccount(id) {
+    setAccount(id);
+    setStatus("idle");
+    setStatusMsg("");
+    try {
+      localStorage.setItem(LS_SELECTED, id);
+    } catch {}
+  }
+
+  function addAccount() {
+    const accountId = form.accountId.trim();
+    const token = form.token.trim();
+    if (!accountId || !token) return;
+    const id = String(Date.now());
+    const name = form.name.trim() || `Account ${accounts.length + 1}`;
+    const list = [...accounts, { id, name, accountId, token }];
+    setAccounts(list);
+    selectAccount(id);
+    try {
+      localStorage.setItem(LS_ACCOUNTS, JSON.stringify(list));
+    } catch {}
+    setForm({ name: "", accountId: "", token: "" });
+    setAdding(false);
+  }
+
+  async function checkAccount() {
+    const acc = accounts.find((a) => a.id === account);
+    if (!acc) return;
+    setStatus("checking");
+    setStatusMsg("");
+    try {
+      const res = await fetch("/api/check", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ accountId: acc.accountId, token: acc.token }),
+      });
+      const data = await res.json().catch(() => ({}));
+      setStatus(data.ok ? "ok" : "bad");
+      setStatusMsg(data.ok ? "Neurons available" : data.error || `Error ${res.status}`);
+    } catch (e) {
+      setStatus("bad");
+      setStatusMsg(e.message);
+    }
+  }
 
   function onFile(e) {
     const f = e.target.files?.[0];
@@ -71,6 +133,12 @@ export default function Home() {
       return;
     }
 
+    const acc = accounts.find((a) => a.id === account);
+    if (!acc) {
+      setError("Add an account first.");
+      return;
+    }
+
     setLoading(true);
     try {
       const [width, height] = size.split("x");
@@ -79,6 +147,8 @@ export default function Home() {
       fd.append("model", model);
       fd.append("width", width);
       fd.append("height", height);
+      fd.append("accountId", acc.accountId);
+      fd.append("token", acc.token);
       if (file) fd.append("image", await resizeImage(file), "input.jpg");
 
       const res = await fetch("/api/generate", { method: "POST", body: fd });
@@ -133,6 +203,69 @@ export default function Home() {
           </select>
         </div>
       </div>
+
+      <label>Account</label>
+      <select
+        value={account}
+        onChange={(e) => selectAccount(e.target.value)}
+        disabled={status === "checking"}
+      >
+        {accounts.length === 0 && <option value="">No accounts yet</option>}
+        {accounts.map((a) => (
+          <option key={a.id} value={a.id}>{a.name}</option>
+        ))}
+      </select>
+
+      <div className="acc-row">
+        <button className="sec" type="button" onClick={() => setAdding(true)}>
+          Add
+        </button>
+        <button
+          className="sec"
+          type="button"
+          onClick={checkAccount}
+          disabled={!account || status === "checking"}
+        >
+          {status === "checking" ? "Checking..." : "Check neurons"}
+        </button>
+        <span className={`dot ${status}`} />
+      </div>
+      {statusMsg && <div className="acc-msg">{statusMsg}</div>}
+
+      {adding && (
+        <div className="acc-form">
+          <input
+            type="text"
+            placeholder="Name (optional)"
+            value={form.name}
+            onChange={(e) => setForm({ ...form, name: e.target.value })}
+          />
+          <input
+            type="text"
+            placeholder="Account ID"
+            value={form.accountId}
+            onChange={(e) => setForm({ ...form, accountId: e.target.value })}
+          />
+          <input
+            type="password"
+            placeholder="API Token"
+            value={form.token}
+            onChange={(e) => setForm({ ...form, token: e.target.value })}
+          />
+          <div className="btns">
+            <button
+              type="button"
+              onClick={addAccount}
+              disabled={!form.accountId.trim() || !form.token.trim()}
+            >
+              Save
+            </button>
+            <button className="sec" type="button" onClick={() => setAdding(false)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
 
       <button onClick={onSubmit} disabled={loading} type="button">
         {loading ? "Generating..." : "Generate"}

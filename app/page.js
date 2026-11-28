@@ -94,7 +94,7 @@ export default function Home() {
 
   return (
     <main className="wrap">
-      <h1>CF Image Studio</h1>
+      <h1>ImageMaster</h1>
       <p className="sub">Prompt only, image only, or both. Powered by Cloudflare Workers AI.</p>
 
       <label>Prompt</label>

@@ -18,7 +18,7 @@ h1 { font-size: 22px; margin: 0 0 4px; }
 
 label { display: block; font-size: 13px; color: #aab0c0; margin: 14px 0 6px; }
 
-textarea, select, input[type="file"] {
+textarea, select, input[type="file"], input[type="text"], input[type="password"] {
   width: 100%;
   background: #141822;
   color: #e8eaf0;
@@ -81,3 +81,24 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   font-size: 13px;
   font-weight: 400;
 }
+
+.acc-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.acc-row button { flex: 1; margin-top: 0; padding: 10px; font-size: 14px; }
+
+button.sec {
+  background: #141822;
+  border: 1px solid #262c3a;
+  color: #e8eaf0;
+  font-weight: 500;
+}
+
+.dot { width: 16px; height: 16px; border-radius: 50%; background: #3a4152; flex: none; }
+.dot.ok { background: #22c55e; }
+.dot.bad { background: #ef4444; }
+.dot.checking { background: #f6821f; opacity: 0.6; }
+
+.acc-msg { margin-top: 6px; font-size: 12px; color: #8b91a1; }
+
+.acc-form { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.acc-form .btns { display: flex; gap: 8px; }
+.acc-form .btns button { flex: 1; margin-top: 0; padding: 10px; font-size: 14px; }

@@ -1,14 +1,37 @@
 import "./globals.css";
+import ServiceWorkerRegister from "./ServiceWorkerRegister";
 
 export const metadata = {
-  title: "CF Image Studio",
-  description: "Generate and edit images with Cloudflare Workers AI",
+  title: "ImageMaster",
+  description: "Generate and edit images with AI",
+  applicationName: "ImageMaster",
+  icons: {
+    icon: [
+      { url: "/icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icon-512.png", sizes: "512x512", type: "image/png" },
+    ],
+    apple: "/apple-touch-icon.png",
+  },
+  appleWebApp: {
+    capable: true,
+    title: "ImageMaster",
+    statusBarStyle: "black",
+  },
+};
+
+export const viewport = {
+  themeColor: "#0b0d12",
+  width: "device-width",
+  initialScale: 1,
 };
 
 export default function RootLayout({ children }) {
   return (
     <html lang="en">
-      <body>{children}</body>
+      <body>
+        {children}
+        <ServiceWorkerRegister />
+      </body>
     </html>
   );
 }

@@ -48,10 +48,11 @@ export default function Home() {
   const [size, setSize] = useState(SIZES[0].id);
   const [accounts, setAccounts] = useState([]);
   const [account, setAccount] = useState("");
-  const [adding, setAdding] = useState(false);
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingId, setEditingId] = useState(null); // null = adding a new account
   const [form, setForm] = useState({ name: "", accountId: "", token: "" });
-  const [status, setStatus] = useState("idle"); // idle | checking | ok | bad
-  const [statusMsg, setStatusMsg] = useState("");
+  const [statuses, setStatuses] = useState({}); // { [id]: { s: "checking" | "ok" | "bad", msg } }
+  const [checking, setChecking] = useState(false);
   const [file, setFile] = useState(null);
   const [preview, setPreview] = useState("");
   const [result, setResult] = useState("");
@@ -67,36 +68,58 @@ export default function Home() {
     } catch {}
   }, []);
 
+  function persist(list) {
+    setAccounts(list);
+    try {
+      localStorage.setItem(LS_ACCOUNTS, JSON.stringify(list));
+    } catch {}
+  }
+
   function selectAccount(id) {
     setAccount(id);
-    setStatus("idle");
-    setStatusMsg("");
     try {
       localStorage.setItem(LS_SELECTED, id);
     } catch {}
   }
 
-  function addAccount() {
+  function openForm(acc) {
+    setEditingId(acc ? acc.id : null);
+    setForm(
+      acc
+        ? { name: acc.name, accountId: acc.accountId, token: acc.token }
+        : { name: "", accountId: "", token: "" }
+    );
+    setFormOpen(true);
+  }
+
+  function saveAccount() {
     const accountId = form.accountId.trim();
     const token = form.token.trim();
     if (!accountId || !token) return;
-    const id = String(Date.now());
-    const name = form.name.trim() || `Account ${accounts.length + 1}`;
-    const list = [...accounts, { id, name, accountId, token }];
-    setAccounts(list);
-    selectAccount(id);
-    try {
-      localStorage.setItem(LS_ACCOUNTS, JSON.stringify(list));
-    } catch {}
-    setForm({ name: "", accountId: "", token: "" });
-    setAdding(false);
+    if (editingId) {
+      persist(
+        accounts.map((a) =>
+          a.id === editingId ? { ...a, name: form.name.trim() || a.name, accountId, token } : a
+        )
+      );
+      setStatuses((prev) => {
+        const next = { ...prev };
+        delete next[editingId];
+        return next;
+      });
+    } else {
+      const id = String(Date.now());
+      const name = form.name.trim() || `Account ${accounts.length + 1}`;
+      persist([...accounts, { id, name, accountId, token }]);
+      selectAccount(id);
+    }
+    setFormOpen(false);
+    setEditingId(null);
   }
 
-  async function checkAccount() {
-    const acc = accounts.find((a) => a.id === account);
-    if (!acc) return;
-    setStatus("checking");
-    setStatusMsg("");
+  async function checkOne(acc) {
+    setStatuses((prev) => ({ ...prev, [acc.id]: { s: "checking" } }));
+    let result;
     try {
       const res = await fetch("/api/check", {
         method: "POST",
@@ -104,12 +127,20 @@ export default function Home() {
         body: JSON.stringify({ accountId: acc.accountId, token: acc.token }),
       });
       const data = await res.json().catch(() => ({}));
-      setStatus(data.ok ? "ok" : "bad");
-      setStatusMsg(data.ok ? "Neurons available" : data.error || `Error ${res.status}`);
+      result = data.ok
+        ? { s: "ok", msg: "Neurons available" }
+        : { s: "bad", msg: data.error || `Error ${res.status}` };
     } catch (e) {
-      setStatus("bad");
-      setStatusMsg(e.message);
+      result = { s: "bad", msg: e.message };
     }
+    setStatuses((prev) => ({ ...prev, [acc.id]: result }));
+  }
+
+  async function checkAll() {
+    if (!accounts.length) return;
+    setChecking(true);
+    await Promise.all(accounts.map(checkOne));
+    setChecking(false);
   }
 
   function onFile(e) {
@@ -205,11 +236,7 @@ export default function Home() {
       </div>
 
       <label>Account</label>
-      <select
-        value={account}
-        onChange={(e) => selectAccount(e.target.value)}
-        disabled={status === "checking"}
-      >
+      <select value={account} onChange={(e) => selectAccount(e.target.value)}>
         {accounts.length === 0 && <option value="">No accounts yet</option>}
         {accounts.map((a) => (
           <option key={a.id} value={a.id}>{a.name}</option>
@@ -217,26 +244,44 @@ export default function Home() {
       </select>
 
       <div className="acc-row">
-        <button className="sec" type="button" onClick={() => setAdding(true)}>
+        <button className="sec" type="button" onClick={() => openForm()} disabled={checking}>
           Add
         </button>
         <button
           className="sec"
           type="button"
-          onClick={checkAccount}
-          disabled={!account || status === "checking"}
+          onClick={checkAll}
+          disabled={!accounts.length || checking}
         >
-          {status === "checking" ? "Checking..." : "Check neurons"}
+          {checking ? "Checking..." : "Check neurons"}
         </button>
-        <span className={`dot ${status}`} />
       </div>
-      {statusMsg && <div className="acc-msg">{statusMsg}</div>}
 
-      {adding && (
+      {accounts.length > 0 && (
+        <div className="acc-list">
+          {accounts.map((a) => {
+            const st = statuses[a.id] || {};
+            return (
+              <div key={a.id} className="acc-item">
+                <span className={`dot ${st.s || "idle"}`} />
+                <div className="acc-info">
+                  <div>{a.name}</div>
+                  {st.msg && <div className="acc-msg">{st.msg}</div>}
+                </div>
+                <button className="sec" type="button" onClick={() => openForm(a)} disabled={checking}>
+                  Edit
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {formOpen && (
         <div className="acc-form">
           <input
             type="text"
-            placeholder="Name (optional)"
+            placeholder="Name"
             value={form.name}
             onChange={(e) => setForm({ ...form, name: e.target.value })}
           />
@@ -255,12 +300,12 @@ export default function Home() {
           <div className="btns">
             <button
               type="button"
-              onClick={addAccount}
+              onClick={saveAccount}
               disabled={!form.accountId.trim() || !form.token.trim()}
             >
-              Save
+              {editingId ? "Update" : "Save"}
             </button>
-            <button className="sec" type="button" onClick={() => setAdding(false)}>
+            <button className="sec" type="button" onClick={() => setFormOpen(false)}>
               Cancel
             </button>
           </div>

@@ -13,18 +13,17 @@ function json(body, status = 200) {
 }
 
 export async function POST(req) {
-  const accountId = process.env.CF_ACCOUNT_ID;
-  const token = process.env.CF_API_TOKEN;
-
-  if (!accountId || !token) {
-    return json({ error: "CF_ACCOUNT_ID or CF_API_TOKEN is not set." }, 500);
-  }
-
   let form;
   try {
     form = await req.formData();
   } catch {
     return json({ error: "Invalid form data." }, 400);
+  }
+
+  const accountId = (form.get("accountId") || "").toString().trim();
+  const token = (form.get("token") || "").toString().trim();
+  if (!/^[A-Za-z0-9_-]{16,64}$/.test(accountId) || !token) {
+    return json({ error: "Missing or invalid account ID / API token." }, 400);
   }
 
   const prompt = (form.get("prompt") || "").toString().trim();

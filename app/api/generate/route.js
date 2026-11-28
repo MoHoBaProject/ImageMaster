@@ -1,0 +1,96 @@
+export const runtime = "nodejs";
+export const maxDuration = 60;
+
+const ALLOWED_MODELS = [
+  "flux-2-klein-9b",
+  "flux-2-klein-4b",
+  "flux-2-dev",
+  "flux-1-schnell",
+];
+
+function json(body, status = 200) {
+  return Response.json(body, { status });
+}
+
+export async function POST(req) {
+  const accountId = process.env.CF_ACCOUNT_ID;
+  const token = process.env.CF_API_TOKEN;
+
+  if (!accountId || !token) {
+    return json({ error: "CF_ACCOUNT_ID or CF_API_TOKEN is not set." }, 500);
+  }
+
+  let form;
+  try {
+    form = await req.formData();
+  } catch {
+    return json({ error: "Invalid form data." }, 400);
+  }
+
+  const prompt = (form.get("prompt") || "").toString().trim();
+  const model = (form.get("model") || "flux-2-klein-9b").toString();
+  const width = parseInt(form.get("width") || "1024", 10);
+  const height = parseInt(form.get("height") || "1024", 10);
+  const image = form.get("image");
+  const hasImage = image && typeof image !== "string" && image.size > 0;
+
+  if (!prompt) return json({ error: "Prompt is required." }, 400);
+  if (!ALLOWED_MODELS.includes(model)) {
+    return json({ error: "Unknown model." }, 400);
+  }
+  if (model === "flux-1-schnell" && hasImage) {
+    return json({ error: "flux-1-schnell does not support input images. Pick a FLUX.2 model." }, 400);
+  }
+
+  const url = `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/@cf/black-forest-labs/${model}`;
+
+  let res;
+  try {
+    if (model === "flux-1-schnell") {
+      res = await fetch(url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ prompt, steps: 8 }),
+      });
+    } else {
+      const fd = new FormData();
+      fd.append("prompt", prompt);
+      fd.append("width", String(width));
+      fd.append("height", String(height));
+      if (hasImage) fd.append("input_image_0", image, "input.jpg");
+      res = await fetch(url, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        body: fd,
+      });
+    }
+  } catch (e) {
+    return json({ error: `Request failed: ${e.message}` }, 502);
+  }
+
+  const contentType = res.headers.get("content-type") || "";
+
+  // Some models may return raw image bytes
+  if (res.ok && contentType.startsWith("image/")) {
+    const buf = Buffer.from(await res.arrayBuffer());
+    return json({ image: `data:${contentType};base64,${buf.toString("base64")}` });
+  }
+
+  const data = await res.json().catch(() => null);
+
+  if (!res.ok || !data || data.success === false) {
+    const msg =
+      data?.errors?.map((e) => e.message).join("\n") ||
+      `Cloudflare error (${res.status})`;
+    return json({ error: msg }, res.status || 500);
+  }
+
+  const b64 = data.result?.image;
+  if (!b64) return json({ error: "No image returned." }, 502);
+
+  const mime = b64.startsWith("iVBOR") ? "image/png" : "image/jpeg";
+  return json({ image: `data:${mime};base64,${b64}` });
+}

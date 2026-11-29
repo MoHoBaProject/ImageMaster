@@ -53,26 +53,59 @@ export default function Home() {
   const [form, setForm] = useState({ name: "", accountId: "", token: "" });
   const [statuses, setStatuses] = useState({}); // { [id]: { s: "checking" | "ok" | "bad", msg } }
   const [checking, setChecking] = useState(false);
+  const [note, setNote] = useState("");
   const [file, setFile] = useState(null);
   const [preview, setPreview] = useState("");
   const [result, setResult] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
-  useEffect(() => {
+  async function saveRemote(list) {
+    const res = await fetch("/api/accounts", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ accounts: list }),
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.error || `Error ${res.status}`);
+    }
+  }
+
+  async function load() {
     try {
-      const list = JSON.parse(localStorage.getItem(LS_ACCOUNTS) || "[]");
+      const res = await fetch("/api/accounts");
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+
+      let list = data.accounts || [];
+      // One-time migration of old browser-only accounts to Cloudflare
+      if (!list.length) {
+        try {
+          const old = JSON.parse(localStorage.getItem(LS_ACCOUNTS) || "[]");
+          if (Array.isArray(old) && old.length) {
+            await saveRemote(old);
+            list = old;
+            setNote(`Moved ${old.length} account(s) to Cloudflare.`);
+          }
+        } catch {}
+      }
+
       const sel = localStorage.getItem(LS_SELECTED);
       setAccounts(list);
       setAccount(list.some((a) => a.id === sel) ? sel : list[0]?.id || "");
-    } catch {}
+    } catch (e) {
+      setNote(`Load failed: ${e.message}`);
+    }
+  }
+
+  useEffect(() => {
+    load();
   }, []);
 
   function persist(list) {
     setAccounts(list);
-    try {
-      localStorage.setItem(LS_ACCOUNTS, JSON.stringify(list));
-    } catch {}
+    saveRemote(list).catch((e) => setNote(`Save failed: ${e.message}`));
   }
 
   function selectAccount(id) {
@@ -256,6 +289,8 @@ export default function Home() {
           {checking ? "Checking..." : "Check neurons"}
         </button>
       </div>
+
+      {note && <div className="acc-msg">{note}</div>}
 
       {accounts.length > 0 && (
         <div className="acc-list">

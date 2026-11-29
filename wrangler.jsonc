@@ -14,6 +14,11 @@
       "service": "imagemaster"
     }
   ],
+  "kv_namespaces": [
+    {
+      "binding": "ACCOUNTS_KV"
+    }
+  ],
   "images": {
     "binding": "IMAGES"
   },

@@ -192,11 +192,20 @@ export default function Home() {
     setChecking(false);
   }
 
-  function onFile(e) {
+  // Copy the picked file into memory right away: on Android the picked file
+  // can become unreadable later (e.g. after switching apps)
+  async function onFile(e) {
     const f = e.target.files?.[0];
+    e.target.value = "";
     if (!f) return;
-    setFile(f);
-    setPreview(URL.createObjectURL(f));
+    try {
+      const copy = new Blob([await f.arrayBuffer()], { type: f.type || "image/jpeg" });
+      setFile(copy);
+      setPreview(URL.createObjectURL(copy));
+      setError("");
+    } catch {
+      setError("Could not read image. Pick it again.");
+    }
   }
 
   function clearFile() {

@@ -12,6 +12,7 @@ const MODELS = [
 const SIZES = [
   { id: "1280x720", label: "16:9 (1280x720)" },
   { id: "1024x1024", label: "1:1 (1024x1024)" },
+  { id: "720x1280", label: "9:16 portrait (720x1280)" },
 ];
 
 const LS_ACCOUNTS = "im_accounts";

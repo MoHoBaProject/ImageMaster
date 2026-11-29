@@ -150,6 +150,21 @@ export default function Home() {
     setEditingId(null);
   }
 
+  function deleteAccount() {
+    if (!editingId) return;
+    if (!window.confirm("Delete this account?")) return;
+    const list = accounts.filter((a) => a.id !== editingId);
+    persist(list);
+    if (account === editingId) selectAccount(list[0]?.id || "");
+    setStatuses((prev) => {
+      const next = { ...prev };
+      delete next[editingId];
+      return next;
+    });
+    setFormOpen(false);
+    setEditingId(null);
+  }
+
   async function checkOne(acc) {
     setStatuses((prev) => ({ ...prev, [acc.id]: { s: "checking" } }));
     let result;
@@ -340,6 +355,11 @@ export default function Home() {
             >
               {editingId ? "Update" : "Save"}
             </button>
+            {editingId && (
+              <button className="sec" type="button" onClick={deleteAccount}>
+                Delete
+              </button>
+            )}
             <button className="sec" type="button" onClick={() => setFormOpen(false)}>
               Cancel
             </button>

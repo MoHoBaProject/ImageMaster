@@ -30,8 +30,14 @@ export async function POST(req) {
   const model = (form.get("model") || "flux-2-klein-9b").toString();
   const width = parseInt(form.get("width") || "1024", 10);
   const height = parseInt(form.get("height") || "1024", 10);
-  const image = form.get("image");
-  const hasImage = image && typeof image !== "string" && image.size > 0;
+
+  // Up to 4 reference images: image_0 .. image_3
+  const images = [];
+  for (let i = 0; i < 4; i++) {
+    const f = form.get(`image_${i}`);
+    if (f && typeof f !== "string" && f.size > 0) images.push(f);
+  }
+  const hasImage = images.length > 0;
 
   if (!prompt) return json({ error: "Prompt is required." }, 400);
   if (!ALLOWED_MODELS.includes(model)) {
@@ -59,7 +65,7 @@ export async function POST(req) {
       fd.append("prompt", prompt);
       fd.append("width", String(width));
       fd.append("height", String(height));
-      if (hasImage) fd.append("input_image_0", image, "input.jpg");
+      images.forEach((img, i) => fd.append(`input_image_${i}`, img, `input_${i}.jpg`));
       res = await fetch(url, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}` },

@@ -10,10 +10,13 @@ const MODELS = [
 ];
 
 const SIZES = [
+  { id: "2400x1080", label: "21:9 (2400x1080)" },
   { id: "1280x720", label: "16:9 (1280x720)" },
   { id: "1024x1024", label: "1:1 (1024x1024)" },
   { id: "720x1280", label: "9:16 portrait (720x1280)" },
 ];
+
+const MAX_IMAGES = 3;
 
 const LS_ACCOUNTS = "im_accounts";
 const LS_SELECTED = "im_account_sel";
@@ -49,14 +52,14 @@ export default function Home() {
   const [size, setSize] = useState(SIZES[0].id);
   const [accounts, setAccounts] = useState([]);
   const [account, setAccount] = useState("");
+  const [listOpen, setListOpen] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState(null); // null = adding a new account
   const [form, setForm] = useState({ name: "", accountId: "", token: "" });
   const [statuses, setStatuses] = useState({}); // { [id]: { s: "checking" | "ok" | "bad", msg } }
   const [checking, setChecking] = useState(false);
   const [note, setNote] = useState("");
-  const [file, setFile] = useState(null);
-  const [preview, setPreview] = useState("");
+  const [images, setImages] = useState([]); // [{ blob, url }]
   const [result, setResult] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -192,25 +195,44 @@ export default function Home() {
     setChecking(false);
   }
 
-  // Copy the picked file into memory right away: on Android the picked file
+  async function checkSelected() {
+    const acc = accounts.find((a) => a.id === account);
+    if (!acc) return;
+    setChecking(true);
+    await checkOne(acc);
+    setChecking(false);
+  }
+
+  // Copy picked files into memory right away: on Android the picked file
   // can become unreadable later (e.g. after switching apps)
   async function onFile(e) {
-    const f = e.target.files?.[0];
+    const picked = Array.from(e.target.files || []);
     e.target.value = "";
-    if (!f) return;
+    if (!picked.length) return;
+    const room = MAX_IMAGES - images.length;
+    if (room <= 0) {
+      setError(`Max ${MAX_IMAGES} images.`);
+      return;
+    }
     try {
-      const copy = new Blob([await f.arrayBuffer()], { type: f.type || "image/jpeg" });
-      setFile(copy);
-      setPreview(URL.createObjectURL(copy));
-      setError("");
+      const added = [];
+      for (const f of picked.slice(0, room)) {
+        const copy = new Blob([await f.arrayBuffer()], { type: f.type || "image/jpeg" });
+        added.push({ blob: copy, url: URL.createObjectURL(copy) });
+      }
+      setImages((prev) => [...prev, ...added].slice(0, MAX_IMAGES));
+      setError(picked.length > room ? `Max ${MAX_IMAGES} images.` : "");
     } catch {
       setError("Could not read image. Pick it again.");
     }
   }
 
-  function clearFile() {
-    setFile(null);
-    setPreview("");
+  function removeImage(i) {
+    setImages((prev) => {
+      const gone = prev[i];
+      if (gone) URL.revokeObjectURL(gone.url);
+      return prev.filter((_, idx) => idx !== i);
+    });
   }
 
   async function onSubmit() {
@@ -238,7 +260,9 @@ export default function Home() {
       fd.append("height", height);
       fd.append("accountId", acc.accountId);
       fd.append("token", acc.token);
-      if (file) fd.append("image", await resizeImage(file), "input.jpg");
+      for (let i = 0; i < images.length; i++) {
+        fd.append(`image_${i}`, await resizeImage(images[i].blob), `input_${i}.jpg`);
+      }
 
       const res = await fetch("/api/generate", { method: "POST", body: fd });
       const data = await res.json().catch(() => ({}));
@@ -250,6 +274,9 @@ export default function Home() {
       setLoading(false);
     }
   }
+
+  const selected = accounts.find((a) => a.id === account);
+  const selSt = (selected && statuses[selected.id]) || {};
 
   return (
     <main className="wrap">
@@ -263,15 +290,25 @@ export default function Home() {
         placeholder="Top-down city map with roundabout, river, highway..."
       />
 
-      <label>Reference image (optional, for editing)</label>
-      <input type="file" accept="image/*" onChange={onFile} />
-      {preview && (
-        <>
-          <img className="preview" src={preview} alt="input" />
-          <button className="clear" onClick={clearFile} type="button">
-            Remove image
-          </button>
-        </>
+      <label>Reference images (optional, up to {MAX_IMAGES})</label>
+      <input
+        type="file"
+        accept="image/*"
+        multiple
+        onChange={onFile}
+        disabled={images.length >= MAX_IMAGES}
+      />
+      {images.length > 0 && (
+        <div className="thumbs">
+          {images.map((im, i) => (
+            <div key={im.url} className="thumb">
+              <img src={im.url} alt={`ref ${i}`} />
+              <button type="button" className="x" onClick={() => removeImage(i)}>
+                ×
+              </button>
+            </div>
+          ))}
+        </div>
       )}
 
       <div className="row">
@@ -308,33 +345,58 @@ export default function Home() {
         <button
           className="sec"
           type="button"
+          onClick={checkSelected}
+          disabled={!selected || checking}
+        >
+          Check selected
+        </button>
+        <button
+          className="sec"
+          type="button"
           onClick={checkAll}
           disabled={!accounts.length || checking}
         >
-          {checking ? "Checking..." : "Check neurons"}
+          {checking ? "Checking..." : "Check all"}
         </button>
       </div>
+
+      {selected && selSt.s && (
+        <div className="acc-msg">
+          {selected.name}: {selSt.s === "checking" ? "Checking..." : selSt.msg}
+        </div>
+      )}
 
       {note && <div className="acc-msg">{note}</div>}
 
       {accounts.length > 0 && (
-        <div className="acc-list">
-          {accounts.map((a) => {
-            const st = statuses[a.id] || {};
-            return (
-              <div key={a.id} className="acc-item">
-                <span className={`dot ${st.s || "idle"}`} />
-                <div className="acc-info">
-                  <div>{a.name}</div>
-                  {st.msg && <div className="acc-msg">{st.msg}</div>}
-                </div>
-                <button className="sec" type="button" onClick={() => openForm(a)} disabled={checking}>
-                  Edit
-                </button>
-              </div>
-            );
-          })}
-        </div>
+        <>
+          <button
+            className="sec acc-toggle"
+            type="button"
+            onClick={() => setListOpen((v) => !v)}
+          >
+            Accounts ({accounts.length}) {listOpen ? "▴" : "▾"}
+          </button>
+          {listOpen && (
+            <div className="acc-list">
+              {accounts.map((a) => {
+                const st = statuses[a.id] || {};
+                return (
+                  <div key={a.id} className="acc-item">
+                    <span className={`dot ${st.s || "idle"}`} />
+                    <div className="acc-info">
+                      <div>{a.name}</div>
+                      {st.msg && <div className="acc-msg">{st.msg}</div>}
+                    </div>
+                    <button className="sec" type="button" onClick={() => openForm(a)} disabled={checking}>
+                      Edit
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </>
       )}
 
       {formOpen && (

@@ -196,14 +196,6 @@ export default function Home() {
     setChecking(false);
   }
 
-  async function checkSelected() {
-    const acc = accounts.find((a) => a.id === account);
-    if (!acc) return;
-    setChecking(true);
-    await checkOne(acc);
-    setChecking(false);
-  }
-
   // Copy picked files into memory right away: on Android the picked file
   // can become unreadable later (e.g. after switching apps)
   async function onFile(e) {
@@ -284,9 +276,6 @@ export default function Home() {
     }
   }
 
-  const selected = accounts.find((a) => a.id === account);
-  const selSt = (selected && statuses[selected.id]) || {};
-
   return (
     <main className="wrap">
       <h1>ImageMaster</h1>
@@ -354,26 +343,12 @@ export default function Home() {
         <button
           className="sec"
           type="button"
-          onClick={checkSelected}
-          disabled={!selected || checking}
-        >
-          Check selected
-        </button>
-        <button
-          className="sec"
-          type="button"
           onClick={checkAll}
           disabled={!accounts.length || checking}
         >
           {checking ? "Checking..." : "Check all"}
         </button>
       </div>
-
-      {selected && selSt.s && (
-        <div className="acc-msg">
-          {selected.name}: {selSt.s === "checking" ? "Checking..." : selSt.msg}
-        </div>
-      )}
 
       {note && <div className="acc-msg">{note}</div>}
 
@@ -390,6 +365,7 @@ export default function Home() {
             <div className="acc-list">
               {accounts.map((a) => {
                 const st = statuses[a.id] || {};
+                const busy = st.s === "checking";
                 return (
                   <div key={a.id} className="acc-item">
                     <span className={`dot ${st.s || "idle"}`} />
@@ -397,6 +373,14 @@ export default function Home() {
                       <div>{a.name}</div>
                       {st.msg && <div className="acc-msg">{st.msg}</div>}
                     </div>
+                    <button
+                      className="sec"
+                      type="button"
+                      onClick={() => checkOne(a)}
+                      disabled={busy || checking}
+                    >
+                      {busy ? "..." : "Check"}
+                    </button>
                     <button className="sec" type="button" onClick={() => openForm(a)} disabled={checking}>
                       Edit
                     </button>

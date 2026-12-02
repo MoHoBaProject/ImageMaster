@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 const MODELS = [
   { id: "flux-2-klein-9b", label: "FLUX.2 klein 9B (recommended)" },
@@ -60,7 +60,8 @@ export default function Home() {
   const [checking, setChecking] = useState(false);
   const [note, setNote] = useState("");
   const [images, setImages] = useState([]); // [{ blob, url }]
-  const [result, setResult] = useState("");
+  const [result, setResult] = useState(null); // { url, name }
+  const resultUrlRef = useRef("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -237,7 +238,7 @@ export default function Home() {
 
   async function onSubmit() {
     setError("");
-    setResult("");
+    setResult(null);
 
     if (!prompt.trim()) {
       setError("Write a prompt first.");
@@ -267,7 +268,15 @@ export default function Home() {
       const res = await fetch("/api/generate", { method: "POST", body: fd });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
-      setResult(data.image);
+
+      // Turn the base64 data URL into a Blob URL: large data: links often fail
+      // to download on Android (leaves .pending-* files)
+      const blob = await (await fetch(data.image)).blob();
+      if (resultUrlRef.current) URL.revokeObjectURL(resultUrlRef.current);
+      const url = URL.createObjectURL(blob);
+      resultUrlRef.current = url;
+      const ext = blob.type === "image/png" ? "png" : "jpg";
+      setResult({ url, name: `imagemaster-${Date.now()}.${ext}` });
     } catch (e) {
       setError(e.message);
     } finally {
@@ -447,8 +456,8 @@ export default function Home() {
 
       {result && (
         <>
-          <img className="result" src={result} alt="result" />
-          <a className="dl" href={result} download="result.png">Download image</a>
+          <img className="result" src={result.url} alt="result" />
+          <a className="dl" href={result.url} download={result.name}>Download image</a>
         </>
       )}
     </main>

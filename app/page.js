@@ -10,7 +10,8 @@ const MODELS = [
 ];
 
 const SIZES = [
-  { id: "2400x1080", label: "20:9 (2400x1080)" },
+  { id: "auto", label: "Same as input image (max 2048)" },
+  { id: "2048x928", label: "20:9 (2048x928)" },
   { id: "1280x720", label: "16:9 (1280x720)" },
   { id: "1024x1024", label: "1:1 (1024x1024)" },
   { id: "720x1280", label: "9:16 portrait (720x1280)" },
@@ -29,50 +30,14 @@ function fitGen(w, h) {
   return [r(w), r(h)];
 }
 
-// Scale the result to the exact size the user picked
-function scaleBlob(blob, w, h) {
+// Read the real pixel size of an image blob
+function imgSize(blob) {
   return new Promise((resolve, reject) => {
     const img = new Image();
     const url = URL.createObjectURL(blob);
     img.onload = () => {
-      const c = document.createElement("canvas");
-      c.width = w;
-      c.height = h;
-      const ctx = c.getContext("2d");
-      ctx.imageSmoothingQuality = "high";
-      ctx.drawImage(img, 0, 0, w, h);
-      c.toBlob(
-        (b) => {
-          URL.revokeObjectURL(url);
-          b ? resolve(b) : reject(new Error("Result resize failed"));
-        },
-        "image/png"
-      );
-    };
-    img.onerror = () => reject(new Error("Could not read result"));
-    img.src = url;
-  });
-}
-
-// Shrink the uploaded image to max 1024px so the request stays small
-function resizeImage(file, max = 1024) {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    const url = URL.createObjectURL(file);
-    img.onload = () => {
-      const scale = Math.min(1, max / Math.max(img.width, img.height));
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.round(img.width * scale);
-      canvas.height = Math.round(img.height * scale);
-      canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
-      canvas.toBlob(
-        (blob) => {
-          URL.revokeObjectURL(url);
-          blob ? resolve(blob) : reject(new Error("Image resize failed"));
-        },
-        "image/jpeg",
-        0.9
-      );
+      URL.revokeObjectURL(url);
+      resolve([img.naturalWidth, img.naturalHeight]);
     };
     img.onerror = () => reject(new Error("Could not read image"));
     img.src = url;
@@ -278,7 +243,12 @@ export default function Home() {
 
     setLoading(true);
     try {
-      const [width, height] = size.split("x").map(Number);
+      let width, height;
+      if (size === "auto") {
+        [width, height] = images.length ? await imgSize(images[0].blob) : [1024, 1024];
+      } else {
+        [width, height] = size.split("x").map(Number);
+      }
       const [gw, gh] = fitGen(width, height);
       const fd = new FormData();
       fd.append("prompt", prompt);
@@ -287,8 +257,9 @@ export default function Home() {
       fd.append("height", String(gh));
       fd.append("accountId", acc.accountId);
       fd.append("token", acc.token);
+      // Original images, no resizing
       for (let i = 0; i < images.length; i++) {
-        fd.append(`image_${i}`, await resizeImage(images[i].blob), `input_${i}.jpg`);
+        fd.append(`image_${i}`, images[i].blob, `input_${i}.jpg`);
       }
 
       const res = await fetch("/api/generate", { method: "POST", body: fd });
@@ -297,8 +268,7 @@ export default function Home() {
 
       // Turn the base64 data URL into a Blob URL: large data: links often fail
       // to download on Android (leaves .pending-* files)
-      let blob = await (await fetch(data.image)).blob();
-      if (gw !== width || gh !== height) blob = await scaleBlob(blob, width, height);
+      const blob = await (await fetch(data.image)).blob();
       if (resultUrlRef.current) URL.revokeObjectURL(resultUrlRef.current);
       const url = URL.createObjectURL(blob);
       resultUrlRef.current = url;

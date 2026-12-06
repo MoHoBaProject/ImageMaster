@@ -10,16 +10,49 @@ const MODELS = [
 ];
 
 const SIZES = [
-  { id: "2400x1080", label: "21:9 (2400x1080)" },
+  { id: "2400x1080", label: "20:9 (2400x1080)" },
   { id: "1280x720", label: "16:9 (1280x720)" },
   { id: "1024x1024", label: "1:1 (1024x1024)" },
   { id: "720x1280", label: "9:16 portrait (720x1280)" },
 ];
 
 const MAX_IMAGES = 3;
+const MAX_GEN = 2048; // Cloudflare max width/height
 
 const LS_ACCOUNTS = "im_accounts";
 const LS_SELECTED = "im_account_sel";
+
+// Size sent to the API: same ratio, max side 2048, multiple of 16
+function fitGen(w, h) {
+  const s = Math.min(1, MAX_GEN / Math.max(w, h));
+  const r = (v) => Math.max(256, Math.round((v * s) / 16) * 16);
+  return [r(w), r(h)];
+}
+
+// Scale the result to the exact size the user picked
+function scaleBlob(blob, w, h) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(blob);
+    img.onload = () => {
+      const c = document.createElement("canvas");
+      c.width = w;
+      c.height = h;
+      const ctx = c.getContext("2d");
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(img, 0, 0, w, h);
+      c.toBlob(
+        (b) => {
+          URL.revokeObjectURL(url);
+          b ? resolve(b) : reject(new Error("Result resize failed"));
+        },
+        "image/png"
+      );
+    };
+    img.onerror = () => reject(new Error("Could not read result"));
+    img.src = url;
+  });
+}
 
 // Shrink the uploaded image to max 1024px so the request stays small
 function resizeImage(file, max = 1024) {
@@ -245,12 +278,13 @@ export default function Home() {
 
     setLoading(true);
     try {
-      const [width, height] = size.split("x");
+      const [width, height] = size.split("x").map(Number);
+      const [gw, gh] = fitGen(width, height);
       const fd = new FormData();
       fd.append("prompt", prompt);
       fd.append("model", model);
-      fd.append("width", width);
-      fd.append("height", height);
+      fd.append("width", String(gw));
+      fd.append("height", String(gh));
       fd.append("accountId", acc.accountId);
       fd.append("token", acc.token);
       for (let i = 0; i < images.length; i++) {
@@ -263,7 +297,8 @@ export default function Home() {
 
       // Turn the base64 data URL into a Blob URL: large data: links often fail
       // to download on Android (leaves .pending-* files)
-      const blob = await (await fetch(data.image)).blob();
+      let blob = await (await fetch(data.image)).blob();
+      if (gw !== width || gh !== height) blob = await scaleBlob(blob, width, height);
       if (resultUrlRef.current) URL.revokeObjectURL(resultUrlRef.current);
       const url = URL.createObjectURL(blob);
       resultUrlRef.current = url;

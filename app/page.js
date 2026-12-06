@@ -17,6 +17,13 @@ const SIZES = [
   { id: "720x1280", label: "9:16 portrait (720x1280)" },
 ];
 
+const BG_MODES = [
+  { id: "#000000", label: "Black" },
+  { id: "#00ff00", label: "Green" },
+  { id: "#ffffff", label: "White" },
+  { id: "auto", label: "Auto (top-left pixel)" },
+];
+
 const MAX_IMAGES = 3;
 const MAX_GEN = 2048; // Cloudflare max width/height
 
@@ -44,6 +51,178 @@ function imgSize(blob) {
   });
 }
 
+// Make the background transparent. Removes background-colored regions that
+// touch the border, plus enclosed holes bigger than hmin pixels.
+function removeBg(img, canvas, { mode, tol, holes, hmin }) {
+  const w = img.naturalWidth;
+  const h = img.naturalHeight;
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0);
+  const im = ctx.getImageData(0, 0, w, h);
+  const d = im.data;
+
+  const bg =
+    mode === "auto"
+      ? [d[0], d[1], d[2]]
+      : [1, 3, 5].map((i) => parseInt(mode.substr(i, 2), 16));
+  const soft = 30;
+  const dist = (p) => Math.hypot(d[p] - bg[0], d[p + 1] - bg[1], d[p + 2] - bg[2]);
+
+  const gone = new Uint8Array(w * h);
+  const seen = new Uint8Array(w * h);
+  for (let s = 0; s < w * h; s++) {
+    if (seen[s] || dist(s * 4) > tol) continue;
+    const comp = [s];
+    const stack = [s];
+    seen[s] = 1;
+    let border = false;
+    while (stack.length) {
+      const i = stack.pop();
+      const x = i % w;
+      const y = (i / w) | 0;
+      if (x === 0 || y === 0 || x === w - 1 || y === h - 1) border = true;
+      const nb = [];
+      if (x > 0) nb.push(i - 1);
+      if (x < w - 1) nb.push(i + 1);
+      if (y > 0) nb.push(i - w);
+      if (y < h - 1) nb.push(i + w);
+      for (const n of nb) {
+        if (!seen[n] && dist(n * 4) <= tol) {
+          seen[n] = 1;
+          comp.push(n);
+          stack.push(n);
+        }
+      }
+    }
+    if (border || (holes && comp.length >= hmin)) for (const i of comp) gone[i] = 1;
+  }
+
+  // Soft edge for pixels touching the removed area
+  const edge = [];
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (gone[i]) continue;
+      if (
+        (x > 0 && gone[i - 1]) ||
+        (x < w - 1 && gone[i + 1]) ||
+        (y > 0 && gone[i - w]) ||
+        (y < h - 1 && gone[i + w])
+      ) {
+        const dd = dist(i * 4);
+        if (dd < tol + soft) edge.push([i, Math.max(0, (dd - tol) / soft)]);
+      }
+    }
+  }
+  for (let i = 0; i < gone.length; i++) if (gone[i]) d[i * 4 + 3] = 0;
+  for (const [i, a] of edge) d[i * 4 + 3] = Math.round(a * 255);
+  ctx.putImageData(im, 0, 0);
+}
+
+const CHECKER = {
+  backgroundImage:
+    "linear-gradient(45deg,#2b2e36 25%,transparent 25%,transparent 75%,#2b2e36 75%),linear-gradient(45deg,#2b2e36 25%,#1d2026 25%,#1d2026 75%,#2b2e36 75%)",
+  backgroundSize: "20px 20px",
+  backgroundPosition: "0 0,10px 10px",
+  borderRadius: 8,
+  overflow: "hidden",
+};
+
+function BgRemover({ blob }) {
+  const cv = useRef(null);
+  const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState("#000000");
+  const [tol, setTol] = useState(45);
+  const [holes, setHoles] = useState(true);
+  const [hmin, setHmin] = useState(1500);
+
+  useEffect(() => {
+    if (!open || !blob) return;
+    let dead = false;
+    const img = new Image();
+    const url = URL.createObjectURL(blob);
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      if (!dead && cv.current) removeBg(img, cv.current, { mode, tol, holes, hmin });
+    };
+    img.src = url;
+    return () => {
+      dead = true;
+    };
+  }, [open, blob, mode, tol, holes, hmin]);
+
+  function download() {
+    if (!cv.current) return;
+    cv.current.toBlob((b) => {
+      if (!b) return;
+      const href = URL.createObjectURL(b);
+      const a = document.createElement("a");
+      a.href = href;
+      a.download = `imagemaster-nobg-${Date.now()}.png`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(href), 2000);
+    }, "image/png");
+  }
+
+  return (
+    <>
+      <button className="sec" type="button" onClick={() => setOpen((v) => !v)}>
+        Remove background {open ? "▴" : "▾"}
+      </button>
+      {open && (
+        <>
+          <label>Background color</label>
+          <select value={mode} onChange={(e) => setMode(e.target.value)}>
+            {BG_MODES.map((m) => (
+              <option key={m.id} value={m.id}>{m.label}</option>
+            ))}
+          </select>
+
+          <label>Sensitivity: {tol}</label>
+          <input
+            type="range"
+            min="5"
+            max="150"
+            value={tol}
+            onChange={(e) => setTol(+e.target.value)}
+          />
+
+          <label>
+            <input
+              type="checkbox"
+              checked={holes}
+              onChange={(e) => setHoles(e.target.checked)}
+            />{" "}
+            Remove enclosed holes
+          </label>
+          {holes && (
+            <>
+              <label>Min hole size: {hmin}px</label>
+              <input
+                type="range"
+                min="200"
+                max="20000"
+                step="100"
+                value={hmin}
+                onChange={(e) => setHmin(+e.target.value)}
+              />
+            </>
+          )}
+
+          <div style={CHECKER}>
+            <canvas ref={cv} style={{ display: "block", width: "100%", height: "auto" }} />
+          </div>
+          <button type="button" onClick={download}>Download transparent PNG</button>
+        </>
+      )}
+    </>
+  );
+}
+
 export default function Home() {
   const [prompt, setPrompt] = useState("");
   const [model, setModel] = useState(MODELS[0].id);
@@ -59,6 +238,7 @@ export default function Home() {
   const [note, setNote] = useState("");
   const [images, setImages] = useState([]); // [{ blob, url }]
   const [result, setResult] = useState(null); // { url, name }
+  const [resultBlob, setResultBlob] = useState(null);
   const resultUrlRef = useRef("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -226,9 +406,23 @@ export default function Home() {
     });
   }
 
+  // Send the generated image back in as a reference, no re-upload needed
+  function addResultAsRef() {
+    if (!resultBlob) return;
+    if (images.length >= MAX_IMAGES) {
+      setError(`Max ${MAX_IMAGES} images. Remove one first.`);
+      return;
+    }
+    setError("");
+    const copy = new Blob([resultBlob], { type: resultBlob.type || "image/png" });
+    setImages((prev) => [...prev, { blob: copy, url: URL.createObjectURL(copy) }]);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
   async function onSubmit() {
     setError("");
     setResult(null);
+    setResultBlob(null);
 
     if (!prompt.trim()) {
       setError("Write a prompt first.");
@@ -273,6 +467,7 @@ export default function Home() {
       const url = URL.createObjectURL(blob);
       resultUrlRef.current = url;
       const ext = blob.type === "image/png" ? "png" : "jpg";
+      setResultBlob(blob);
       setResult({ url, name: `imagemaster-${Date.now()}.${ext}` });
     } catch (e) {
       setError(e.message);
@@ -447,6 +642,10 @@ export default function Home() {
         <>
           <img className="result" src={result.url} alt="result" />
           <a className="dl" href={result.url} download={result.name}>Download image</a>
+          <button className="sec" type="button" onClick={addResultAsRef}>
+            Use as reference
+          </button>
+          <BgRemover blob={resultBlob} />
         </>
       )}
     </main>

@@ -68,14 +68,30 @@ function removeBg(img, canvas, { mode, tol, holes, hmin }) {
       ? [d[0], d[1], d[2]]
       : [1, 3, 5].map((i) => parseInt(mode.substr(i, 2), 16));
   const soft = 30;
-  const dist = (p) => Math.hypot(d[p] - bg[0], d[p + 1] - bg[1], d[p + 2] - bg[2]);
+  const tol2 = tol * tol;
+  const dist2 = (p) => {
+    const a = d[p] - bg[0];
+    const b = d[p + 1] - bg[1];
+    const c = d[p + 2] - bg[2];
+    return a * a + b * b + c * c;
+  };
 
   const gone = new Uint8Array(w * h);
   const seen = new Uint8Array(w * h);
+  let comp = [];
+  let stack = [];
+  const tryPush = (n) => {
+    if (!seen[n] && dist2(n * 4) <= tol2) {
+      seen[n] = 1;
+      comp.push(n);
+      stack.push(n);
+    }
+  };
+
   for (let s = 0; s < w * h; s++) {
-    if (seen[s] || dist(s * 4) > tol) continue;
-    const comp = [s];
-    const stack = [s];
+    if (seen[s] || dist2(s * 4) > tol2) continue;
+    comp = [s];
+    stack = [s];
     seen[s] = 1;
     let border = false;
     while (stack.length) {
@@ -83,18 +99,10 @@ function removeBg(img, canvas, { mode, tol, holes, hmin }) {
       const x = i % w;
       const y = (i / w) | 0;
       if (x === 0 || y === 0 || x === w - 1 || y === h - 1) border = true;
-      const nb = [];
-      if (x > 0) nb.push(i - 1);
-      if (x < w - 1) nb.push(i + 1);
-      if (y > 0) nb.push(i - w);
-      if (y < h - 1) nb.push(i + w);
-      for (const n of nb) {
-        if (!seen[n] && dist(n * 4) <= tol) {
-          seen[n] = 1;
-          comp.push(n);
-          stack.push(n);
-        }
-      }
+      if (x > 0) tryPush(i - 1);
+      if (x < w - 1) tryPush(i + 1);
+      if (y > 0) tryPush(i - w);
+      if (y < h - 1) tryPush(i + w);
     }
     if (border || (holes && comp.length >= hmin)) for (const i of comp) gone[i] = 1;
   }
@@ -111,7 +119,7 @@ function removeBg(img, canvas, { mode, tol, holes, hmin }) {
         (y > 0 && gone[i - w]) ||
         (y < h - 1 && gone[i + w])
       ) {
-        const dd = dist(i * 4);
+        const dd = Math.sqrt(dist2(i * 4));
         if (dd < tol + soft) edge.push([i, Math.max(0, (dd - tol) / soft)]);
       }
     }
@@ -128,30 +136,36 @@ const CHECKER = {
   backgroundPosition: "0 0,10px 10px",
   borderRadius: 8,
   overflow: "hidden",
+  marginTop: 10,
 };
+
+const RANGE = { width: "100%", display: "block" };
 
 function BgRemover({ blob }) {
   const cv = useRef(null);
-  const [open, setOpen] = useState(false);
   const [mode, setMode] = useState("#000000");
   const [tol, setTol] = useState(45);
   const [holes, setHoles] = useState(true);
   const [hmin, setHmin] = useState(1500);
 
+  // Re-run shortly after the last slider move so dragging stays smooth
   useEffect(() => {
-    if (!open || !blob) return;
+    if (!blob) return;
     let dead = false;
     const img = new Image();
     const url = URL.createObjectURL(blob);
-    img.onload = () => {
-      URL.revokeObjectURL(url);
-      if (!dead && cv.current) removeBg(img, cv.current, { mode, tol, holes, hmin });
-    };
-    img.src = url;
+    const timer = setTimeout(() => {
+      img.onload = () => {
+        URL.revokeObjectURL(url);
+        if (!dead && cv.current) removeBg(img, cv.current, { mode, tol, holes, hmin });
+      };
+      img.src = url;
+    }, 150);
     return () => {
       dead = true;
+      clearTimeout(timer);
     };
-  }, [open, blob, mode, tol, holes, hmin]);
+  }, [blob, mode, tol, holes, hmin]);
 
   function download() {
     if (!cv.current) return;
@@ -170,55 +184,47 @@ function BgRemover({ blob }) {
 
   return (
     <>
-      <button className="sec" type="button" onClick={() => setOpen((v) => !v)}>
-        Remove background {open ? "▴" : "▾"}
-      </button>
-      {open && (
-        <>
-          <label>Background color</label>
-          <select value={mode} onChange={(e) => setMode(e.target.value)}>
-            {BG_MODES.map((m) => (
-              <option key={m.id} value={m.id}>{m.label}</option>
-            ))}
-          </select>
+      <label>Remove background</label>
+      <select value={mode} onChange={(e) => setMode(e.target.value)}>
+        {BG_MODES.map((m) => (
+          <option key={m.id} value={m.id}>{m.label}</option>
+        ))}
+      </select>
 
-          <label>Sensitivity: {tol}</label>
-          <input
-            type="range"
-            min="5"
-            max="150"
-            value={tol}
-            onChange={(e) => setTol(+e.target.value)}
-          />
+      <label>Sensitivity: {tol}</label>
+      <input
+        type="range"
+        min="5"
+        max="150"
+        value={tol}
+        style={RANGE}
+        onChange={(e) => setTol(+e.target.value)}
+      />
 
-          <label>
-            <input
-              type="checkbox"
-              checked={holes}
-              onChange={(e) => setHoles(e.target.checked)}
-            />{" "}
-            Remove enclosed holes
-          </label>
-          {holes && (
-            <>
-              <label>Min hole size: {hmin}px</label>
-              <input
-                type="range"
-                min="200"
-                max="20000"
-                step="100"
-                value={hmin}
-                onChange={(e) => setHmin(+e.target.value)}
-              />
-            </>
-          )}
+      <label>
+        <input
+          type="checkbox"
+          checked={holes}
+          onChange={(e) => setHoles(e.target.checked)}
+        />{" "}
+        Remove enclosed holes
+      </label>
+      <label>Min hole size: {hmin}px</label>
+      <input
+        type="range"
+        min="200"
+        max="20000"
+        step="100"
+        value={hmin}
+        disabled={!holes}
+        style={RANGE}
+        onChange={(e) => setHmin(+e.target.value)}
+      />
 
-          <div style={CHECKER}>
-            <canvas ref={cv} style={{ display: "block", width: "100%", height: "auto" }} />
-          </div>
-          <button type="button" onClick={download}>Download transparent PNG</button>
-        </>
-      )}
+      <div style={CHECKER}>
+        <canvas ref={cv} style={{ display: "block", width: "100%", height: "auto" }} />
+      </div>
+      <button type="button" onClick={download}>Download transparent PNG</button>
     </>
   );
 }
@@ -236,7 +242,7 @@ export default function Home() {
   const [statuses, setStatuses] = useState({}); // { [id]: { s: "checking" | "ok" | "bad", msg } }
   const [checking, setChecking] = useState(false);
   const [note, setNote] = useState("");
-  const [images, setImages] = useState([]); // [{ blob, url }]
+  const [images, setImages] = useState([]); // [{ blob, url, auto? }]
   const [result, setResult] = useState(null); // { url, name }
   const [resultBlob, setResultBlob] = useState(null);
   const resultUrlRef = useRef("");
@@ -406,19 +412,6 @@ export default function Home() {
     });
   }
 
-  // Send the generated image back in as a reference, no re-upload needed
-  function addResultAsRef() {
-    if (!resultBlob) return;
-    if (images.length >= MAX_IMAGES) {
-      setError(`Max ${MAX_IMAGES} images. Remove one first.`);
-      return;
-    }
-    setError("");
-    const copy = new Blob([resultBlob], { type: resultBlob.type || "image/png" });
-    setImages((prev) => [...prev, { blob: copy, url: URL.createObjectURL(copy) }]);
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  }
-
   async function onSubmit() {
     setError("");
     setResult(null);
@@ -469,6 +462,16 @@ export default function Home() {
       const ext = blob.type === "image/png" ? "png" : "jpg";
       setResultBlob(blob);
       setResult({ url, name: `imagemaster-${Date.now()}.${ext}` });
+
+      // The new result automatically becomes the reference (replaces the previous
+      // auto reference; your own uploads stay). Remove the thumbnail to drop it.
+      const copy = new Blob([blob], { type: blob.type || "image/png" });
+      const autoRef = { blob: copy, url: URL.createObjectURL(copy), auto: true };
+      setImages((prev) => {
+        prev.filter((im) => im.auto).forEach((im) => URL.revokeObjectURL(im.url));
+        const kept = prev.filter((im) => !im.auto);
+        return kept.length >= MAX_IMAGES ? kept : [...kept, autoRef];
+      });
     } catch (e) {
       setError(e.message);
     } finally {
@@ -642,9 +645,6 @@ export default function Home() {
         <>
           <img className="result" src={result.url} alt="result" />
           <a className="dl" href={result.url} download={result.name}>Download image</a>
-          <button className="sec" type="button" onClick={addResultAsRef}>
-            Use as reference
-          </button>
           <BgRemover blob={resultBlob} />
         </>
       )}

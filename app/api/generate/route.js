@@ -1,4 +1,5 @@
 export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const ALLOWED_MODELS = [
@@ -8,8 +9,13 @@ const ALLOWED_MODELS = [
   "flux-1-schnell",
 ];
 
+const NO_STORE = {
+  "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+  Pragma: "no-cache",
+};
+
 function json(body, status = 200) {
-  return Response.json(body, { status });
+  return Response.json(body, { status, headers: NO_STORE });
 }
 
 export async function POST(req) {
@@ -30,6 +36,10 @@ export async function POST(req) {
   const model = (form.get("model") || "flux-2-klein-9b").toString();
   const width = parseInt(form.get("width") || "1024", 10);
   const height = parseInt(form.get("height") || "1024", 10);
+
+  // Fresh random seed on every request so identical inputs never return the same image
+  let seed = parseInt(form.get("seed") || "", 10);
+  if (!Number.isFinite(seed)) seed = Math.floor(Math.random() * 2147483647);
 
   // Up to 4 reference images: image_0 .. image_3
   const images = [];
@@ -54,20 +64,23 @@ export async function POST(req) {
     if (model === "flux-1-schnell") {
       res = await fetch(url, {
         method: "POST",
+        cache: "no-store",
         headers: {
           Authorization: `Bearer ${token}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ prompt, steps: 8 }),
+        body: JSON.stringify({ prompt, steps: 8, seed }),
       });
     } else {
       const fd = new FormData();
       fd.append("prompt", prompt);
       fd.append("width", String(width));
       fd.append("height", String(height));
+      fd.append("seed", String(seed));
       images.forEach((img, i) => fd.append(`input_image_${i}`, img, `input_${i}.jpg`));
       res = await fetch(url, {
         method: "POST",
+        cache: "no-store",
         headers: { Authorization: `Bearer ${token}` },
         body: fd,
       });

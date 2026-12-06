@@ -242,16 +242,18 @@ export default function Home() {
   const [statuses, setStatuses] = useState({}); // { [id]: { s: "checking" | "ok" | "bad", msg } }
   const [checking, setChecking] = useState(false);
   const [note, setNote] = useState("");
-  const [images, setImages] = useState([]); // [{ blob, url, auto? }]
+  const [images, setImages] = useState([]); // [{ blob, url }]
   const [result, setResult] = useState(null); // { url, name }
   const [resultBlob, setResultBlob] = useState(null);
   const resultUrlRef = useRef("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
   async function saveRemote(list) {
     const res = await fetch("/api/accounts", {
       method: "PUT",
+      cache: "no-store",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ accounts: list }),
     });
@@ -263,7 +265,7 @@ export default function Home() {
 
   async function load() {
     try {
-      const res = await fetch("/api/accounts");
+      const res = await fetch("/api/accounts", { cache: "no-store" });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
 
@@ -291,6 +293,31 @@ export default function Home() {
   useEffect(() => {
     load();
   }, []);
+
+  // Wipe everything cached (service workers, Cache Storage, session data,
+  // local data) except the accounts, then reload the page
+  async function hardRefresh() {
+    setRefreshing(true);
+    try {
+      if ("serviceWorker" in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.unregister()));
+      }
+      if (window.caches) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+      const keep = {};
+      [LS_ACCOUNTS, LS_SELECTED].forEach((k) => {
+        const v = localStorage.getItem(k);
+        if (v !== null) keep[k] = v;
+      });
+      localStorage.clear();
+      sessionStorage.clear();
+      Object.entries(keep).forEach(([k, v]) => localStorage.setItem(k, v));
+    } catch {}
+    window.location.reload();
+  }
 
   function persist(list) {
     setAccounts(list);
@@ -360,6 +387,7 @@ export default function Home() {
     try {
       const res = await fetch("/api/check", {
         method: "POST",
+        cache: "no-store",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ accountId: acc.accountId, token: acc.token }),
       });
@@ -444,12 +472,14 @@ export default function Home() {
       fd.append("height", String(gh));
       fd.append("accountId", acc.accountId);
       fd.append("token", acc.token);
+      // New random seed every time so the result is never the same image again
+      fd.append("seed", String(Math.floor(Math.random() * 2147483647)));
       // Original images, no resizing
       for (let i = 0; i < images.length; i++) {
         fd.append(`image_${i}`, images[i].blob, `input_${i}.jpg`);
       }
 
-      const res = await fetch("/api/generate", { method: "POST", body: fd });
+      const res = await fetch("/api/generate", { method: "POST", body: fd, cache: "no-store" });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
 
@@ -462,16 +492,6 @@ export default function Home() {
       const ext = blob.type === "image/png" ? "png" : "jpg";
       setResultBlob(blob);
       setResult({ url, name: `imagemaster-${Date.now()}.${ext}` });
-
-      // The new result automatically becomes the reference (replaces the previous
-      // auto reference; your own uploads stay). Remove the thumbnail to drop it.
-      const copy = new Blob([blob], { type: blob.type || "image/png" });
-      const autoRef = { blob: copy, url: URL.createObjectURL(copy), auto: true };
-      setImages((prev) => {
-        prev.filter((im) => im.auto).forEach((im) => URL.revokeObjectURL(im.url));
-        const kept = prev.filter((im) => !im.auto);
-        return kept.length >= MAX_IMAGES ? kept : [...kept, autoRef];
-      });
     } catch (e) {
       setError(e.message);
     } finally {
@@ -635,8 +655,11 @@ export default function Home() {
         </div>
       )}
 
-      <button onClick={onSubmit} disabled={loading} type="button">
+      <button onClick={onSubmit} disabled={loading || refreshing} type="button">
         {loading ? "Generating..." : "Generate"}
+      </button>
+      <button className="sec" onClick={hardRefresh} disabled={loading || refreshing} type="button">
+        {refreshing ? "Refreshing..." : "Refresh (clear cache)"}
       </button>
 
       {error && <div className="err">{error}</div>}

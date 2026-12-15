@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 
 const MODELS = [
-  { id: "lucid-origin", label: "Lucid Origin (pro photoreal, text only)" },
-  { id: "flux-2-klein-9b", label: "FLUX.2 klein 9B" },
+  { id: "flux-2-klein-9b", label: "FLUX.2 klein 9B (recommended)" },
+  { id: "lucid-origin", label: "Lucid Origin (photoreal, text only)" },
   { id: "flux-2-klein-4b", label: "FLUX.2 klein 4B (cheaper)" },
   { id: "flux-2-dev", label: "FLUX.2 dev (best FLUX quality)" },
   { id: "flux-1-schnell", label: "FLUX.1 schnell (text only, fast)" },
@@ -28,8 +28,11 @@ const SIZES = [
 const PAIR_SQ = 2048;
 const PAIR_LAND = [2048, 1152];
 const PAIR_PORT = [1152, 2048];
+// Added to the prompt in pair mode: camera far back so both crops keep the details
 const PAIR_HINT =
-  " Composition: main subject centered with safe margins, scene continues on all four sides, works as both a wide crop and a tall crop.";
+  " Very wide establishing shot, camera placed far back at about 2.5 times the normal distance, " +
+  "the whole scene visible with plenty of empty space on all four sides, main subject small and centered, " +
+  "fine detail across the entire frame, scene continues beyond every edge.";
 
 const BG_MODES = [
   { id: "#000000", label: "Black" },

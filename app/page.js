@@ -3,19 +3,30 @@
 import { useEffect, useRef, useState } from "react";
 
 const MODELS = [
-  { id: "flux-2-klein-9b", label: "FLUX.2 klein 9B (recommended)" },
+  { id: "lucid-origin", label: "Lucid Origin (pro photoreal, text only)" },
+  { id: "flux-2-klein-9b", label: "FLUX.2 klein 9B" },
   { id: "flux-2-klein-4b", label: "FLUX.2 klein 4B (cheaper)" },
-  { id: "flux-2-dev", label: "FLUX.2 dev (best quality)" },
+  { id: "flux-2-dev", label: "FLUX.2 dev (best FLUX quality)" },
   { id: "flux-1-schnell", label: "FLUX.1 schnell (text only, fast)" },
 ];
 
+// Models that cannot take reference images
+const TEXT_ONLY = ["lucid-origin", "flux-1-schnell"];
+
 const SIZES = [
+  { id: "1920x1080", label: "16:9 Full HD (1920x1080) default" },
+  { id: "2048x1152", label: "16:9 max (2048x1152)" },
+  { id: "1080x1920", label: "9:16 Full HD portrait (1080x1920)" },
   { id: "auto", label: "Same as input image (max 2048)" },
   { id: "2048x928", label: "20:9 (2048x928)" },
   { id: "1280x720", label: "16:9 (1280x720)" },
   { id: "1024x1024", label: "1:1 (1024x1024)" },
   { id: "720x1280", label: "9:16 portrait (720x1280)" },
 ];
+
+// Pair mode: same pixel count, landscape + portrait, highest supported size
+const PAIR_LAND = [2048, 1152];
+const PAIR_PORT = [1152, 2048];
 
 const BG_MODES = [
   { id: "#000000", label: "Black" },
@@ -233,6 +244,7 @@ export default function Home() {
   const [prompt, setPrompt] = useState("");
   const [model, setModel] = useState(MODELS[0].id);
   const [size, setSize] = useState(SIZES[0].id);
+  const [pair, setPair] = useState(false); // make landscape + portrait pair
   const [accounts, setAccounts] = useState([]);
   const [account, setAccount] = useState("");
   const [listOpen, setListOpen] = useState(false);
@@ -243,9 +255,9 @@ export default function Home() {
   const [checking, setChecking] = useState(false);
   const [note, setNote] = useState("");
   const [images, setImages] = useState([]); // [{ blob, url }]
-  const [result, setResult] = useState(null); // { url, name }
+  const [results, setResults] = useState([]); // [{ url, name, label }]
   const [resultBlob, setResultBlob] = useState(null);
-  const resultUrlRef = useRef("");
+  const resultUrlsRef = useRef([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -440,10 +452,43 @@ export default function Home() {
     });
   }
 
+  // One generation call. Returns the image as a Blob.
+  async function callGen(acc, { prompt: p, model: m, width, height, blobs }) {
+    const fd = new FormData();
+    fd.append("prompt", p);
+    fd.append("model", m);
+    fd.append("width", String(width));
+    fd.append("height", String(height));
+    fd.append("accountId", acc.accountId);
+    fd.append("token", acc.token);
+    // New random seed every time so the result is never the same image again
+    fd.append("seed", String(Math.floor(Math.random() * 2147483647)));
+    // Original images, no resizing
+    for (let i = 0; i < blobs.length; i++) {
+      fd.append(`image_${i}`, blobs[i], `input_${i}.jpg`);
+    }
+    const res = await fetch("/api/generate", { method: "POST", body: fd, cache: "no-store" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+    // Turn the base64 data URL into a Blob: large data: links often fail
+    // to download on Android (leaves .pending-* files)
+    return await (await fetch(data.image)).blob();
+  }
+
+  function addResult(blob, label) {
+    const url = URL.createObjectURL(blob);
+    resultUrlsRef.current.push(url);
+    const ext = blob.type === "image/png" ? "png" : "jpg";
+    const name = `imagemaster-${Date.now()}-${label}.${ext}`;
+    setResults((prev) => [...prev, { url, name, label }]);
+  }
+
   async function onSubmit() {
     setError("");
-    setResult(null);
+    setResults([]);
     setResultBlob(null);
+    resultUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
+    resultUrlsRef.current = [];
 
     if (!prompt.trim()) {
       setError("Write a prompt first.");
@@ -458,40 +503,54 @@ export default function Home() {
 
     setLoading(true);
     try {
-      let width, height;
-      if (size === "auto") {
-        [width, height] = images.length ? await imgSize(images[0].blob) : [1024, 1024];
+      const refBlobs = images.map((im) => im.blob);
+      // Text-only models cannot use reference images: switch to FLUX.2 dev
+      const genModel = refBlobs.length && TEXT_ONLY.includes(model) ? "flux-2-dev" : model;
+
+      if (pair) {
+        // 1) Landscape
+        const land = await callGen(acc, {
+          prompt,
+          model: genModel,
+          width: PAIR_LAND[0],
+          height: PAIR_LAND[1],
+          blobs: refBlobs,
+        });
+        setResultBlob(land);
+        addResult(land, "landscape");
+
+        // 2) Portrait: same image re-framed from the landscape one
+        const portModel = TEXT_ONLY.includes(genModel) ? "flux-2-dev" : genModel;
+        const portPrompt =
+          "Recreate the reference image as a vertical portrait image. Keep the exact same scene, subjects, " +
+          "style, colors, lighting and details. Only extend the scene naturally up and down. " +
+          `Original description: ${prompt}`;
+        const port = await callGen(acc, {
+          prompt: portPrompt,
+          model: portModel,
+          width: PAIR_PORT[0],
+          height: PAIR_PORT[1],
+          blobs: [land],
+        });
+        addResult(port, "portrait");
       } else {
-        [width, height] = size.split("x").map(Number);
+        let width, height;
+        if (size === "auto") {
+          [width, height] = refBlobs.length ? await imgSize(refBlobs[0]) : [1920, 1080];
+        } else {
+          [width, height] = size.split("x").map(Number);
+        }
+        const [gw, gh] = fitGen(width, height);
+        const blob = await callGen(acc, {
+          prompt,
+          model: genModel,
+          width: gw,
+          height: gh,
+          blobs: refBlobs,
+        });
+        setResultBlob(blob);
+        addResult(blob, "image");
       }
-      const [gw, gh] = fitGen(width, height);
-      const fd = new FormData();
-      fd.append("prompt", prompt);
-      fd.append("model", model);
-      fd.append("width", String(gw));
-      fd.append("height", String(gh));
-      fd.append("accountId", acc.accountId);
-      fd.append("token", acc.token);
-      // New random seed every time so the result is never the same image again
-      fd.append("seed", String(Math.floor(Math.random() * 2147483647)));
-      // Original images, no resizing
-      for (let i = 0; i < images.length; i++) {
-        fd.append(`image_${i}`, images[i].blob, `input_${i}.jpg`);
-      }
-
-      const res = await fetch("/api/generate", { method: "POST", body: fd, cache: "no-store" });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
-
-      // Turn the base64 data URL into a Blob URL: large data: links often fail
-      // to download on Android (leaves .pending-* files)
-      const blob = await (await fetch(data.image)).blob();
-      if (resultUrlRef.current) URL.revokeObjectURL(resultUrlRef.current);
-      const url = URL.createObjectURL(blob);
-      resultUrlRef.current = url;
-      const ext = blob.type === "image/png" ? "png" : "jpg";
-      setResultBlob(blob);
-      setResult({ url, name: `imagemaster-${Date.now()}.${ext}` });
     } catch (e) {
       setError(e.message);
     } finally {
@@ -543,13 +602,22 @@ export default function Home() {
         </div>
         <div>
           <label>Size</label>
-          <select value={size} onChange={(e) => setSize(e.target.value)}>
+          <select value={size} onChange={(e) => setSize(e.target.value)} disabled={pair}>
             {SIZES.map((s) => (
               <option key={s.id} value={s.id}>{s.label}</option>
             ))}
           </select>
         </div>
       </div>
+
+      <label>
+        <input
+          type="checkbox"
+          checked={pair}
+          onChange={(e) => setPair(e.target.checked)}
+        />{" "}
+        Landscape + portrait pair (2048x1152 and 1152x2048)
+      </label>
 
       <label>Account</label>
       <select value={account} onChange={(e) => selectAccount(e.target.value)}>
@@ -664,10 +732,14 @@ export default function Home() {
 
       {error && <div className="err">{error}</div>}
 
-      {result && (
+      {results.length > 0 && (
         <>
-          <img className="result" src={result.url} alt="result" />
-          <a className="dl" href={result.url} download={result.name}>Download image</a>
+          {results.map((r) => (
+            <div key={r.url}>
+              <img className="result" src={r.url} alt={r.label} />
+              <a className="dl" href={r.url} download={r.name}>Download {r.label}</a>
+            </div>
+          ))}
           <BgRemover blob={resultBlob} />
         </>
       )}

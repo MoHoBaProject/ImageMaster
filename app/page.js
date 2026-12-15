@@ -24,11 +24,11 @@ const SIZES = [
   { id: "720x1280", label: "9:16 portrait (720x1280)" },
 ];
 
-// Pair mode: ONE square image, then two center crops (same pixels, same model)
+// Pair mode: ONE square image, then two crops you frame by hand
 const PAIR_SQ = 2048;
-const PAIR_LAND = [2048, 1152];
-const PAIR_PORT = [1152, 2048];
-// Added to the prompt in pair mode: camera very far back so both crops keep the details
+const OUT_LAND = [2048, 1152];
+const OUT_PORT = [1152, 2048];
+// Added to the prompt in pair mode: camera far back so both crops keep the details
 const PAIR_HINT =
   " Extreme wide establishing shot, camera placed very far back, about 6 meters from the subject, " +
   "the main subject occupies only about 15 percent of the frame height, " +
@@ -69,27 +69,15 @@ function imgSize(blob) {
   });
 }
 
-// Lossless center crop to cw x ch (PNG)
-function cropCenter(blob, cw, ch) {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    const url = URL.createObjectURL(blob);
-    img.onload = () => {
-      URL.revokeObjectURL(url);
-      const c = document.createElement("canvas");
-      c.width = cw;
-      c.height = ch;
-      const sx = Math.round((img.naturalWidth - cw) / 2);
-      const sy = Math.round((img.naturalHeight - ch) / 2);
-      c.getContext("2d").drawImage(img, sx, sy, cw, ch, 0, 0, cw, ch);
-      c.toBlob(
-        (b) => (b ? resolve(b) : reject(new Error("Crop failed"))),
-        "image/png"
-      );
-    };
-    img.onerror = () => reject(new Error("Could not read image"));
-    img.src = url;
-  });
+function saveBlob(blob, name) {
+  const href = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = href;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(href), 2000);
 }
 
 // Make the background transparent. Removes background-colored regions that
@@ -211,15 +199,7 @@ function BgRemover({ blob }) {
   function download() {
     if (!cv.current) return;
     cv.current.toBlob((b) => {
-      if (!b) return;
-      const href = URL.createObjectURL(b);
-      const a = document.createElement("a");
-      a.href = href;
-      a.download = `imagemaster-nobg-${Date.now()}.png`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(href), 2000);
+      if (b) saveBlob(b, `imagemaster-nobg-${Date.now()}.png`);
     }, "image/png");
   }
 
@@ -270,11 +250,199 @@ function BgRemover({ blob }) {
   );
 }
 
+// Shows the square image with two draggable frames (16:9 and 9:16).
+// Drag a frame to move it, use the slider to zoom it, then download both crops.
+function PairCropper({ blob }) {
+  const [url, setUrl] = useState("");
+  const [dim, setDim] = useState([1, 1]);
+  // Frame centers as fractions of the image, s = zoom (1 = biggest possible)
+  const [land, setLand] = useState({ cx: 0.5, cy: 0.5, s: 1 });
+  const [port, setPort] = useState({ cx: 0.5, cy: 0.5, s: 1 });
+  const box = useRef(null);
+  const imgRef = useRef(null);
+  const drag = useRef(null);
+
+  useEffect(() => {
+    if (!blob) return;
+    const u = URL.createObjectURL(blob);
+    setUrl(u);
+    return () => URL.revokeObjectURL(u);
+  }, [blob]);
+
+  const [sw, sh] = dim;
+
+  // Frame size as a fraction of the image width / height
+  function frac(kind, s) {
+    return kind === "land"
+      ? [s, ((s * 9) / 16) * (sw / sh)]
+      : [((s * 9) / 16) * (sh / sw), s];
+  }
+
+  const clamp = (v, half) => Math.min(1 - half, Math.max(half, v));
+
+  function place(kind, st) {
+    const [wf, hf] = frac(kind, st.s);
+    return { ...st, cx: clamp(st.cx, wf / 2), cy: clamp(st.cy, hf / 2) };
+  }
+
+  const setters = { land: setLand, port: setPort };
+  const states = { land, port };
+
+  function onDown(e, kind) {
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const r = box.current.getBoundingClientRect();
+    drag.current = {
+      kind,
+      x: e.clientX,
+      y: e.clientY,
+      cx: states[kind].cx,
+      cy: states[kind].cy,
+      w: r.width,
+      h: r.height,
+    };
+  }
+
+  function onMove(e) {
+    const d = drag.current;
+    if (!d) return;
+    const dx = (e.clientX - d.x) / d.w;
+    const dy = (e.clientY - d.y) / d.h;
+    setters[d.kind]((st) => place(d.kind, { ...st, cx: d.cx + dx, cy: d.cy + dy }));
+  }
+
+  function onUp() {
+    drag.current = null;
+  }
+
+  function onZoom(kind, v) {
+    setters[kind]((st) => place(kind, { ...st, s: v / 100 }));
+  }
+
+  function save(kind) {
+    const img = imgRef.current;
+    if (!img) return;
+    const st = states[kind];
+    const [wf, hf] = frac(kind, st.s);
+    const [ow, oh] = kind === "land" ? OUT_LAND : OUT_PORT;
+    const c = document.createElement("canvas");
+    c.width = ow;
+    c.height = oh;
+    const ctx = c.getContext("2d");
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(
+      img,
+      (st.cx - wf / 2) * sw,
+      (st.cy - hf / 2) * sh,
+      wf * sw,
+      hf * sh,
+      0,
+      0,
+      ow,
+      oh
+    );
+    c.toBlob((b) => {
+      if (b) saveBlob(b, `imagemaster-${Date.now()}-${kind === "land" ? "landscape" : "portrait"}.png`);
+    }, "image/png");
+  }
+
+  function frame(kind, color, label, z) {
+    const st = states[kind];
+    const [wf, hf] = frac(kind, st.s);
+    return (
+      <div
+        onPointerDown={(e) => onDown(e, kind)}
+        onPointerMove={onMove}
+        onPointerUp={onUp}
+        onPointerCancel={onUp}
+        style={{
+          position: "absolute",
+          left: `${(st.cx - wf / 2) * 100}%`,
+          top: `${(st.cy - hf / 2) * 100}%`,
+          width: `${wf * 100}%`,
+          height: `${hf * 100}%`,
+          border: `3px solid ${color}`,
+          background: `${color}22`,
+          boxSizing: "border-box",
+          cursor: "grab",
+          touchAction: "none",
+          zIndex: z,
+        }}
+      >
+        <span
+          style={{
+            position: "absolute",
+            top: 2,
+            left: 4,
+            fontSize: 12,
+            lineHeight: 1.2,
+            color: "#fff",
+            background: color,
+            padding: "1px 6px",
+            borderRadius: 4,
+          }}
+        >
+          {label}
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <label>Frame the crops: drag the frames</label>
+      <div ref={box} style={{ position: "relative", width: "100%", lineHeight: 0, userSelect: "none", marginTop: 10 }}>
+        {url && (
+          <img
+            ref={imgRef}
+            src={url}
+            alt="square result"
+            draggable={false}
+            onLoad={(e) => setDim([e.target.naturalWidth, e.target.naturalHeight])}
+            style={{ display: "block", width: "100%", height: "auto", borderRadius: 8 }}
+          />
+        )}
+        {frame("land", "#06b6d4", "Landscape 16:9", 1)}
+        {frame("port", "#f97316", "Portrait 9:16", 2)}
+      </div>
+
+      <label>Landscape zoom: {Math.round(land.s * 100)}%</label>
+      <input
+        type="range"
+        min="50"
+        max="100"
+        value={Math.round(land.s * 100)}
+        style={RANGE}
+        onChange={(e) => onZoom("land", +e.target.value)}
+      />
+      <label>Portrait zoom: {Math.round(port.s * 100)}%</label>
+      <input
+        type="range"
+        min="50"
+        max="100"
+        value={Math.round(port.s * 100)}
+        style={RANGE}
+        onChange={(e) => onZoom("port", +e.target.value)}
+      />
+
+      <button type="button" onClick={() => save("land")}>Download landscape (2048x1152)</button>
+      <button type="button" onClick={() => save("port")}>Download portrait (1152x2048)</button>
+      <button
+        className="sec"
+        type="button"
+        onClick={() => blob && saveBlob(blob, `imagemaster-${Date.now()}-square.png`)}
+      >
+        Download full square
+      </button>
+    </>
+  );
+}
+
 export default function Home() {
   const [prompt, setPrompt] = useState("");
   const [model, setModel] = useState(MODELS[0].id);
   const [size, setSize] = useState(SIZES[0].id);
-  const [pair, setPair] = useState(false); // make landscape + portrait pair
+  const [pair, setPair] = useState(false); // square image + manual landscape/portrait crops
   const [accounts, setAccounts] = useState([]);
   const [account, setAccount] = useState("");
   const [listOpen, setListOpen] = useState(false);
@@ -287,6 +455,9 @@ export default function Home() {
   const [images, setImages] = useState([]); // [{ blob, url }]
   const [results, setResults] = useState([]); // [{ url, name, label }]
   const [resultBlob, setResultBlob] = useState(null);
+  const [squareBlob, setSquareBlob] = useState(null);
+  const [mode, setMode] = useState(""); // "", "single" or "pair" (what the last run made)
+  const [runId, setRunId] = useState(0);
   const resultUrlsRef = useRef([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -517,6 +688,8 @@ export default function Home() {
     setError("");
     setResults([]);
     setResultBlob(null);
+    setSquareBlob(null);
+    setMode("");
     resultUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
     resultUrlsRef.current = [];
 
@@ -538,7 +711,7 @@ export default function Home() {
       const genModel = refBlobs.length && TEXT_ONLY.includes(model) ? "flux-2-dev" : model;
 
       if (pair) {
-        // One square image, then two lossless center crops: identical look
+        // One square image; the crops are framed by hand afterwards
         const sq = await callGen(acc, {
           prompt: prompt + PAIR_HINT,
           model: genModel,
@@ -546,12 +719,9 @@ export default function Home() {
           height: PAIR_SQ,
           blobs: refBlobs,
         });
-        const [sw, sh] = await imgSize(sq);
-        const land = await cropCenter(sq, Math.min(sw, PAIR_LAND[0]), Math.min(sh, PAIR_LAND[1]));
-        const port = await cropCenter(sq, Math.min(sw, PAIR_PORT[0]), Math.min(sh, PAIR_PORT[1]));
-        setResultBlob(land);
-        addResult(land, "landscape");
-        addResult(port, "portrait");
+        setSquareBlob(sq);
+        setRunId((n) => n + 1);
+        setMode("pair");
       } else {
         let width, height;
         if (size === "auto") {
@@ -569,6 +739,7 @@ export default function Home() {
         });
         setResultBlob(blob);
         addResult(blob, "image");
+        setMode("single");
       }
     } catch (e) {
       setError(e.message);
@@ -635,7 +806,7 @@ export default function Home() {
           checked={pair}
           onChange={(e) => setPair(e.target.checked)}
         />{" "}
-        Landscape + portrait pair (one image, 2 crops: 2048x1152 and 1152x2048)
+        Landscape + portrait pair (square image, you frame both crops)
       </label>
 
       <label>Account</label>
@@ -751,7 +922,9 @@ export default function Home() {
 
       {error && <div className="err">{error}</div>}
 
-      {results.length > 0 && (
+      {mode === "pair" && squareBlob && <PairCropper key={runId} blob={squareBlob} />}
+
+      {mode === "single" && results.length > 0 && (
         <>
           {results.map((r) => (
             <div key={r.url}>

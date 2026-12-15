@@ -24,9 +24,12 @@ const SIZES = [
   { id: "720x1280", label: "9:16 portrait (720x1280)" },
 ];
 
-// Pair mode: same pixel count, landscape + portrait, highest supported size
+// Pair mode: ONE square image, then two center crops (same pixels, same model)
+const PAIR_SQ = 2048;
 const PAIR_LAND = [2048, 1152];
 const PAIR_PORT = [1152, 2048];
+const PAIR_HINT =
+  " Composition: main subject centered with safe margins, scene continues on all four sides, works as both a wide crop and a tall crop.";
 
 const BG_MODES = [
   { id: "#000000", label: "Black" },
@@ -56,6 +59,29 @@ function imgSize(blob) {
     img.onload = () => {
       URL.revokeObjectURL(url);
       resolve([img.naturalWidth, img.naturalHeight]);
+    };
+    img.onerror = () => reject(new Error("Could not read image"));
+    img.src = url;
+  });
+}
+
+// Lossless center crop to cw x ch (PNG)
+function cropCenter(blob, cw, ch) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(blob);
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const c = document.createElement("canvas");
+      c.width = cw;
+      c.height = ch;
+      const sx = Math.round((img.naturalWidth - cw) / 2);
+      const sy = Math.round((img.naturalHeight - ch) / 2);
+      c.getContext("2d").drawImage(img, sx, sy, cw, ch, 0, 0, cw, ch);
+      c.toBlob(
+        (b) => (b ? resolve(b) : reject(new Error("Crop failed"))),
+        "image/png"
+      );
     };
     img.onerror = () => reject(new Error("Could not read image"));
     img.src = url;
@@ -508,30 +534,19 @@ export default function Home() {
       const genModel = refBlobs.length && TEXT_ONLY.includes(model) ? "flux-2-dev" : model;
 
       if (pair) {
-        // 1) Landscape
-        const land = await callGen(acc, {
-          prompt,
+        // One square image, then two lossless center crops: identical look
+        const sq = await callGen(acc, {
+          prompt: prompt + PAIR_HINT,
           model: genModel,
-          width: PAIR_LAND[0],
-          height: PAIR_LAND[1],
+          width: PAIR_SQ,
+          height: PAIR_SQ,
           blobs: refBlobs,
         });
+        const [sw, sh] = await imgSize(sq);
+        const land = await cropCenter(sq, Math.min(sw, PAIR_LAND[0]), Math.min(sh, PAIR_LAND[1]));
+        const port = await cropCenter(sq, Math.min(sw, PAIR_PORT[0]), Math.min(sh, PAIR_PORT[1]));
         setResultBlob(land);
         addResult(land, "landscape");
-
-        // 2) Portrait: same image re-framed from the landscape one
-        const portModel = TEXT_ONLY.includes(genModel) ? "flux-2-dev" : genModel;
-        const portPrompt =
-          "Recreate the reference image as a vertical portrait image. Keep the exact same scene, subjects, " +
-          "style, colors, lighting and details. Only extend the scene naturally up and down. " +
-          `Original description: ${prompt}`;
-        const port = await callGen(acc, {
-          prompt: portPrompt,
-          model: portModel,
-          width: PAIR_PORT[0],
-          height: PAIR_PORT[1],
-          blobs: [land],
-        });
         addResult(port, "portrait");
       } else {
         let width, height;
@@ -616,7 +631,7 @@ export default function Home() {
           checked={pair}
           onChange={(e) => setPair(e.target.checked)}
         />{" "}
-        Landscape + portrait pair (2048x1152 and 1152x2048)
+        Landscape + portrait pair (one image, 2 crops: 2048x1152 and 1152x2048)
       </label>
 
       <label>Account</label>

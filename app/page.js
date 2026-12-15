@@ -28,10 +28,11 @@ const SIZES = [
 const PAIR_SQ = 2048;
 const PAIR_LAND = [2048, 1152];
 const PAIR_PORT = [1152, 2048];
-// Added to the prompt in pair mode: camera far back so both crops keep the details
+// Added to the prompt in pair mode: camera very far back so both crops keep the details
 const PAIR_HINT =
-  " Very wide establishing shot, camera placed far back at about 2.5 times the normal distance, " +
-  "the whole scene visible with plenty of empty space on all four sides, main subject small and centered, " +
+  " Extreme wide establishing shot, camera placed very far back, about 6 meters from the subject, " +
+  "the main subject occupies only about 15 percent of the frame height, " +
+  "the whole room and all surroundings visible with large empty space on all four sides, " +
   "fine detail across the entire frame, scene continues beyond every edge.";
 
 const BG_MODES = [

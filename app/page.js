@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { PAIR_HINT } from "./pairHint";
 
 const MODELS = [
   { id: "flux-2-klein-9b", label: "FLUX.2 klein 9B (recommended)" },
@@ -28,12 +29,6 @@ const SIZES = [
 const PAIR_SQ = 2048;
 const OUT_LAND = [2048, 1152];
 const OUT_PORT = [1152, 2048];
-// Added to the prompt in pair mode: camera very far back so both crops keep the details
-const PAIR_HINT =
-  " Extreme wide establishing shot, camera placed extremely far back, about 12 meters from the subject, " +
-  "the main subject is tiny and occupies only about 7 percent of the frame height, " +
-  "the whole room, ceiling, floor and all surroundings visible with huge empty space on all four sides, " +
-  "fine detail across the entire frame, scene continues beyond every edge.";
 
 const BG_MODES = [
   { id: "#000000", label: "Black" },

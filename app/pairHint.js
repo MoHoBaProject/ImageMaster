@@ -1,6 +1,13 @@
-// Added to the prompt in pair mode: camera very far back so both crops keep the details
-export const PAIR_HINT =
-  " Extreme wide establishing shot, camera placed extremely far back, about 19 meters from the subject, " +
-  "the main subject is tiny and occupies only about 4.5 percent of the frame height, " +
-  "the whole room, ceiling, floor and all surroundings visible with huge empty space on all four sides, " +
-  "fine detail across the entire frame, scene continues beyond every edge.";
+// Pair mode prompt builder: the far-camera text goes FIRST (models weight early words most)
+// and is repeated short at the end. Tweak only this file to change the distance.
+const FAR_START =
+  "Extreme long shot, ultra-wide 14mm lens, camera standing far away at the opposite end of the room, " +
+  "the entire space visible from floor to ceiling with large empty margins on all four sides, " +
+  "every person is a small distant figure filling only a small part of the frame. ";
+
+const FAR_END =
+  " Distant wide view, small figures, plenty of surrounding space, fine detail across the whole frame.";
+
+export function buildPairPrompt(prompt) {
+  return FAR_START + prompt + FAR_END;
+}

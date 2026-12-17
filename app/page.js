@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { PAIR_HINT } from "./pairHint";
+import { buildPairPrompt } from "./pairHint";
 
 const MODELS = [
   { id: "flux-2-klein-9b", label: "FLUX.2 klein 9B (recommended)" },
@@ -708,7 +708,7 @@ export default function Home() {
       if (pair) {
         // One square image; the crops are framed by hand afterwards
         const sq = await callGen(acc, {
-          prompt: prompt + PAIR_HINT,
+          prompt: buildPairPrompt(prompt),
           model: genModel,
           width: PAIR_SQ,
           height: PAIR_SQ,

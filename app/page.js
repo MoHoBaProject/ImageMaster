@@ -75,6 +75,34 @@ function saveBlob(blob, name) {
   setTimeout(() => URL.revokeObjectURL(href), 2000);
 }
 
+// Download a blob as PNG or JPG (ext = "png" or "jpg").
+// JPG has no transparency, so it gets a white background.
+async function saveAs(blob, base, ext) {
+  const type = ext === "png" ? "image/png" : "image/jpeg";
+  let out = blob;
+  if (blob.type !== type) {
+    const img = new Image();
+    const url = URL.createObjectURL(blob);
+    await new Promise((resolve, reject) => {
+      img.onload = resolve;
+      img.onerror = () => reject(new Error("Could not read image"));
+      img.src = url;
+    });
+    const c = document.createElement("canvas");
+    c.width = img.naturalWidth;
+    c.height = img.naturalHeight;
+    const ctx = c.getContext("2d");
+    if (ext === "jpg") {
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, c.width, c.height);
+    }
+    ctx.drawImage(img, 0, 0);
+    URL.revokeObjectURL(url);
+    out = await new Promise((resolve) => c.toBlob(resolve, type, 0.95));
+  }
+  if (out) saveBlob(out, `${base}.${ext}`);
+}
+
 // Make the background transparent. Removes background-colored regions that
 // touch the border, plus enclosed holes bigger than hmin pixels.
 function removeBg(img, canvas, { mode, tol, holes, hmin }) {
@@ -314,7 +342,8 @@ function PairCropper({ blob }) {
     setters[kind]((st) => place(kind, { ...st, s: v / 100 }));
   }
 
-  function save(kind) {
+  // ext = "png" or "jpg"
+  function save(kind, ext) {
     const img = imgRef.current;
     if (!img) return;
     const st = states[kind];
@@ -336,9 +365,18 @@ function PairCropper({ blob }) {
       ow,
       oh
     );
-    c.toBlob((b) => {
-      if (b) saveBlob(b, `imagemaster-${Date.now()}-${kind === "land" ? "landscape" : "portrait"}.png`);
-    }, "image/png");
+    const type = ext === "png" ? "image/png" : "image/jpeg";
+    c.toBlob(
+      (b) => {
+        if (b) saveBlob(b, `imagemaster-${Date.now()}-${kind === "land" ? "landscape" : "portrait"}.${ext}`);
+      },
+      type,
+      0.95
+    );
+  }
+
+  function saveSquare(ext) {
+    if (blob) saveAs(blob, `imagemaster-${Date.now()}-square`, ext).catch(() => {});
   }
 
   function frame(kind, color, label, z) {
@@ -420,15 +458,23 @@ function PairCropper({ blob }) {
         onChange={(e) => onZoom("port", +e.target.value)}
       />
 
-      <button type="button" onClick={() => save("land")}>Download landscape (2048x1152)</button>
-      <button type="button" onClick={() => save("port")}>Download portrait (1152x2048)</button>
-      <button
-        className="sec"
-        type="button"
-        onClick={() => blob && saveBlob(blob, `imagemaster-${Date.now()}-square.png`)}
-      >
-        Download full square
-      </button>
+      <label>Download landscape (2048x1152)</label>
+      <div className="acc-row">
+        <button type="button" onClick={() => save("land", "png")}>PNG</button>
+        <button type="button" onClick={() => save("land", "jpg")}>JPG</button>
+      </div>
+
+      <label>Download portrait (1152x2048)</label>
+      <div className="acc-row">
+        <button type="button" onClick={() => save("port", "png")}>PNG</button>
+        <button type="button" onClick={() => save("port", "jpg")}>JPG</button>
+      </div>
+
+      <label>Download full square</label>
+      <div className="acc-row">
+        <button className="sec" type="button" onClick={() => saveSquare("png")}>PNG</button>
+        <button className="sec" type="button" onClick={() => saveSquare("jpg")}>JPG</button>
+      </div>
     </>
   );
 }
@@ -921,12 +967,28 @@ export default function Home() {
 
       {mode === "single" && results.length > 0 && (
         <>
-          {results.map((r) => (
-            <div key={r.url}>
-              <img className="result" src={r.url} alt={r.label} />
-              <a className="dl" href={r.url} download={r.name}>Download {r.label}</a>
-            </div>
-          ))}
+          {results.map((r) => {
+            const base = r.name.replace(/\.\w+$/, "");
+            return (
+              <div key={r.url}>
+                <img className="result" src={r.url} alt={r.label} />
+                <div className="acc-row">
+                  <button
+                    type="button"
+                    onClick={() => saveAs(resultBlob, base, "png").catch((e) => setError(e.message))}
+                  >
+                    Download PNG
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => saveAs(resultBlob, base, "jpg").catch((e) => setError(e.message))}
+                  >
+                    Download JPG
+                  </button>
+                </div>
+              </div>
+            );
+          })}
           <BgRemover blob={resultBlob} />
         </>
       )}

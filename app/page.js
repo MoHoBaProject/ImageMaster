@@ -22,8 +22,12 @@ const SIZES = [
   { id: "2048x928", label: "20:9 (2048x928)" },
   { id: "1280x720", label: "16:9 (1280x720)" },
   { id: "1024x1024", label: "1:1 (1024x1024)" },
+  { id: "2048x2048", label: "1:1 max (2048x2048)" },
   { id: "720x1280", label: "9:16 portrait (720x1280)" },
 ];
+
+// Sizes that make a square image
+const SQUARE_SIZES = ["1024x1024", "2048x2048"];
 
 // Pair mode: ONE square image, then two crops you frame by hand
 const PAIR_SQ = 2048;
@@ -470,10 +474,10 @@ function PairCropper({ blob }) {
         <button type="button" onClick={() => save("port", "jpg")}>JPG</button>
       </div>
 
-      <label>Download full square</label>
+      <label>Download square ({PAIR_SQ}x{PAIR_SQ})</label>
       <div className="acc-row">
-        <button className="sec" type="button" onClick={() => saveSquare("png")}>PNG</button>
-        <button className="sec" type="button" onClick={() => saveSquare("jpg")}>JPG</button>
+        <button type="button" onClick={() => saveSquare("png")}>PNG</button>
+        <button type="button" onClick={() => saveSquare("jpg")}>JPG</button>
       </div>
     </>
   );
@@ -985,6 +989,28 @@ export default function Home() {
                   >
                     Download JPG
                   </button>
+                  {SQUARE_SIZES.includes(size) && (
+                    <button
+                      className="sec"
+                      type="button"
+                      onClick={() =>
+                        saveAs(resultBlob, `${base}-square`, "png").catch((e) => setError(e.message))
+                      }
+                    >
+                      Square PNG
+                    </button>
+                  )}
+                  {SQUARE_SIZES.includes(size) && (
+                    <button
+                      className="sec"
+                      type="button"
+                      onClick={() =>
+                        saveAs(resultBlob, `${base}-square`, "jpg").catch((e) => setError(e.message))
+                      }
+                    >
+                      Square JPG
+                    </button>
+                  )}
                 </div>
               </div>
             );

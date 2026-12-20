@@ -1,5 +1,6 @@
 import "./globals.css";
 import ServiceWorkerRegister from "./ServiceWorkerRegister";
+import Nav from "./components/Nav";
 
 export const metadata = {
   title: "ImageMaster",
@@ -29,6 +30,7 @@ export default function RootLayout({ children }) {
   return (
     <html lang="en">
       <body>
+        <Nav />
         {children}
         <ServiceWorkerRegister />
       </body>

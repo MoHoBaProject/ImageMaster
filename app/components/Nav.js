@@ -9,6 +9,7 @@ const PAGES = [
   { href: "/", label: "Home" },
   { href: "/resize", label: "Resize" },
   { href: "/remove-bg", label: "Remove BG" },
+  { href: "/remove-bg-special", label: "Remove BG Special" },
 ];
 
 export default function Nav() {

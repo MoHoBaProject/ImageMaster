@@ -5,7 +5,7 @@ import PairCropper from "../components/PairCropper";
 import { readFileBlob, imgSize, saveBlob } from "../lib/image";
 import { makeZip } from "../lib/zip";
 
-const MAX = 6;
+const MAX = 7;
 
 function loadImage(blob) {
   return new Promise((resolve, reject) => {

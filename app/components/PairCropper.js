@@ -33,8 +33,9 @@ function cropRect(kind, st, sw, sh) {
 // Shows the image with two draggable frames (16:9 and 9:16).
 // Drag a frame to move it, use the slider to zoom it, then download both crops.
 // native = true: crops keep the original pixels (no resize, no quality loss).
-// register: receives a function (ext) => [{ name, blob }] with both crops.
-export default function PairCropper({ blob, native = false, register }) {
+// name: base file name for downloads.
+// register: receives (ext, img) => [{ tag, blob }], applying these frames to any image.
+export default function PairCropper({ blob, native = false, name, register }) {
   const [url, setUrl] = useState("");
   const [dim, setDim] = useState([1, 1]);
   const [err, setErr] = useState("");
@@ -54,9 +55,9 @@ export default function PairCropper({ blob, native = false, register }) {
 
   // Keep the parent's export function in sync with the current frames
   useEffect(() => {
-    register?.(async (ext) => {
+    register?.(async (ext, img) => {
       const out = [];
-      for (const kind of ["land", "port"]) out.push(await render(kind, ext));
+      for (const kind of ["land", "port"]) out.push(await render(kind, ext, img));
       return out;
     });
   });
@@ -106,18 +107,19 @@ export default function PairCropper({ blob, native = false, register }) {
   }
 
   // Draw one crop. ext = "png" or "jpg"
-  function render(kind, ext) {
+  function render(kind, ext, img = imgRef.current) {
     return new Promise((resolve, reject) => {
-      const img = imgRef.current;
-      if (!img || !img.naturalWidth || sw <= 1) {
+      if (!img || !img.naturalWidth) {
         reject(new Error("Image is still loading. Try again."));
         return;
       }
+      const iw = img.naturalWidth;
+      const ih = img.naturalHeight;
       const st = states[kind];
       const tag = kind === "land" ? "landscape" : "portrait";
       let sx, sy, cw, ch, ow, oh;
       if (native) {
-        const r = cropRect(kind, st, sw, sh);
+        const r = cropRect(kind, st, iw, ih);
         sx = r.x;
         sy = r.y;
         cw = r.w;
@@ -125,11 +127,11 @@ export default function PairCropper({ blob, native = false, register }) {
         ow = r.w;
         oh = r.h;
       } else {
-        const [wf, hf] = frameFrac(kind, st.s, sw, sh);
-        sx = (st.cx - wf / 2) * sw;
-        sy = (st.cy - hf / 2) * sh;
-        cw = wf * sw;
-        ch = hf * sh;
+        const [wf, hf] = frameFrac(kind, st.s, iw, ih);
+        sx = (st.cx - wf / 2) * iw;
+        sy = (st.cy - hf / 2) * ih;
+        cw = wf * iw;
+        ch = hf * ih;
         [ow, oh] = kind === "land" ? OUT_LAND : OUT_PORT;
       }
       const c = document.createElement("canvas");
@@ -154,8 +156,7 @@ export default function PairCropper({ blob, native = false, register }) {
             reject(new Error("Could not save the image."));
             return;
           }
-          const size = native ? `-${ow}x${oh}` : "";
-          resolve({ name: `${tag}${size}.${ext}`, blob: b });
+          resolve({ tag, blob: b });
         },
         type,
         native ? 1 : 0.95
@@ -167,7 +168,7 @@ export default function PairCropper({ blob, native = false, register }) {
     setErr("");
     try {
       const out = await render(kind, ext);
-      saveBlob(out.blob, `imagemaster-${Date.now()}-${out.name}`);
+      saveBlob(out.blob, `${name || `imagemaster-${Date.now()}`}-${out.tag}.${ext}`);
     } catch (e) {
       setErr(e.message);
     }

@@ -33,7 +33,8 @@ function cropRect(kind, st, sw, sh) {
 // Shows the image with two draggable frames (16:9 and 9:16).
 // Drag a frame to move it, use the slider to zoom it, then download both crops.
 // native = true: crops keep the original pixels (no resize, no quality loss).
-export default function PairCropper({ blob, native = false }) {
+// register: receives a function (ext) => [{ name, blob }] with both crops.
+export default function PairCropper({ blob, native = false, register }) {
   const [url, setUrl] = useState("");
   const [dim, setDim] = useState([1, 1]);
   const [err, setErr] = useState("");
@@ -50,6 +51,15 @@ export default function PairCropper({ blob, native = false }) {
     setUrl(u);
     return () => URL.revokeObjectURL(u);
   }, [blob]);
+
+  // Keep the parent's export function in sync with the current frames
+  useEffect(() => {
+    register?.(async (ext) => {
+      const out = [];
+      for (const kind of ["land", "port"]) out.push(await render(kind, ext));
+      return out;
+    });
+  });
 
   const [sw, sh] = dim;
   const minZoom = native ? 5 : 50;
@@ -95,58 +105,72 @@ export default function PairCropper({ blob, native = false }) {
     setters[kind]((st) => place(kind, { ...st, s: v / 100 }));
   }
 
-  // ext = "png" or "jpg"
-  function save(kind, ext) {
-    const img = imgRef.current;
-    if (!img) return;
+  // Draw one crop. ext = "png" or "jpg"
+  function render(kind, ext) {
+    return new Promise((resolve, reject) => {
+      const img = imgRef.current;
+      if (!img || !img.naturalWidth || sw <= 1) {
+        reject(new Error("Image is still loading. Try again."));
+        return;
+      }
+      const st = states[kind];
+      const tag = kind === "land" ? "landscape" : "portrait";
+      let sx, sy, cw, ch, ow, oh;
+      if (native) {
+        const r = cropRect(kind, st, sw, sh);
+        sx = r.x;
+        sy = r.y;
+        cw = r.w;
+        ch = r.h;
+        ow = r.w;
+        oh = r.h;
+      } else {
+        const [wf, hf] = frameFrac(kind, st.s, sw, sh);
+        sx = (st.cx - wf / 2) * sw;
+        sy = (st.cy - hf / 2) * sh;
+        cw = wf * sw;
+        ch = hf * sh;
+        [ow, oh] = kind === "land" ? OUT_LAND : OUT_PORT;
+      }
+      const c = document.createElement("canvas");
+      c.width = ow;
+      c.height = oh;
+      const ctx = c.getContext("2d");
+      if (!ctx) {
+        reject(new Error("This image is too big for this device."));
+        return;
+      }
+      if (ext === "jpg") {
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, ow, oh);
+      }
+      ctx.imageSmoothingEnabled = !native;
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(img, sx, sy, cw, ch, 0, 0, ow, oh);
+      const type = ext === "png" ? "image/png" : "image/jpeg";
+      c.toBlob(
+        (b) => {
+          if (!b) {
+            reject(new Error("Could not save the image."));
+            return;
+          }
+          const size = native ? `-${ow}x${oh}` : "";
+          resolve({ name: `${tag}${size}.${ext}`, blob: b });
+        },
+        type,
+        native ? 1 : 0.95
+      );
+    });
+  }
+
+  async function save(kind, ext) {
     setErr("");
-    const st = states[kind];
-    const tag = kind === "land" ? "landscape" : "portrait";
-    let sx, sy, cw, ch, ow, oh;
-    if (native) {
-      const r = cropRect(kind, st, sw, sh);
-      sx = r.x;
-      sy = r.y;
-      cw = r.w;
-      ch = r.h;
-      ow = r.w;
-      oh = r.h;
-    } else {
-      const [wf, hf] = frameFrac(kind, st.s, sw, sh);
-      sx = (st.cx - wf / 2) * sw;
-      sy = (st.cy - hf / 2) * sh;
-      cw = wf * sw;
-      ch = hf * sh;
-      [ow, oh] = kind === "land" ? OUT_LAND : OUT_PORT;
+    try {
+      const out = await render(kind, ext);
+      saveBlob(out.blob, `imagemaster-${Date.now()}-${out.name}`);
+    } catch (e) {
+      setErr(e.message);
     }
-    const c = document.createElement("canvas");
-    c.width = ow;
-    c.height = oh;
-    const ctx = c.getContext("2d");
-    if (!ctx) {
-      setErr("This image is too big for this device.");
-      return;
-    }
-    if (ext === "jpg") {
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect(0, 0, ow, oh);
-    }
-    ctx.imageSmoothingEnabled = !native;
-    ctx.imageSmoothingQuality = "high";
-    ctx.drawImage(img, sx, sy, cw, ch, 0, 0, ow, oh);
-    const type = ext === "png" ? "image/png" : "image/jpeg";
-    c.toBlob(
-      (b) => {
-        if (!b) {
-          setErr("Could not save the image.");
-          return;
-        }
-        const size = native ? `-${ow}x${oh}` : "";
-        saveBlob(b, `imagemaster-${Date.now()}-${tag}${size}.${ext}`);
-      },
-      type,
-      native ? 1 : 0.95
-    );
   }
 
   function saveSquare(ext) {

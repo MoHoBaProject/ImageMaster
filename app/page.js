@@ -39,6 +39,21 @@ const MAX_GEN = 2048; // Cloudflare max width/height
 const LS_ACCOUNTS = "im_accounts";
 const LS_SELECTED = "im_account_sel";
 
+const TOAST_STYLE = {
+  position: "fixed",
+  left: "50%",
+  bottom: "calc(16px + env(safe-area-inset-bottom, 0px))",
+  transform: "translateX(-50%)",
+  maxWidth: "90vw",
+  padding: "8px 14px",
+  borderRadius: 8,
+  background: "#06210f",
+  border: "1px solid #22c55e",
+  color: "#4ade80",
+  fontSize: 13,
+  zIndex: 50,
+};
+
 // Size sent to the API: same ratio, max side 2048, multiple of 16
 function fitGen(w, h) {
   const s = Math.min(1, MAX_GEN / Math.max(w, h));
@@ -71,6 +86,8 @@ export default function Home() {
   const [saved, setSaved] = useState("");
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [toast, setToast] = useState("");
+  const toastTimer = useRef(null);
 
   async function saveRemote(list) {
     const res = await fetch("/api/accounts", {
@@ -151,6 +168,12 @@ export default function Home() {
     try {
       localStorage.setItem(LS_SELECTED, id);
     } catch {}
+  }
+
+  function showToast(text) {
+    clearTimeout(toastTimer.current);
+    setToast(text);
+    toastTimer.current = setTimeout(() => setToast(""), 3500);
   }
 
   function openForm(acc) {
@@ -278,10 +301,36 @@ export default function Home() {
     }
     const res = await fetch("/api/generate", { method: "POST", body: fd, cache: "no-store" });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+    if (!res.ok) {
+      const err = new Error(data.error || `Error ${res.status}`);
+      err.noNeurons = data.noNeurons;
+      throw err;
+    }
     // Turn the base64 data URL into a Blob: large data: links often fail
     // to download on Android (leaves .pending-* files)
     return await (await fetch(data.image)).blob();
+  }
+
+  // Try every account once, starting with the selected one and wrapping around.
+  // Only a "no neurons" error moves to the next account.
+  async function genWithRotation(start, opts) {
+    for (let n = 0; n < accounts.length; n++) {
+      const acc = accounts[(start + n) % accounts.length];
+      if (n > 0) {
+        selectAccount(acc.id);
+        showToast(`Account "${acc.name}" activated`);
+      }
+      try {
+        return { blob: await callGen(acc, opts), acc };
+      } catch (e) {
+        if (!e.noNeurons) throw e;
+        setStatuses((prev) => ({
+          ...prev,
+          [acc.id]: { s: "bad", msg: "No neurons left today (resets 00:00 UTC)." },
+        }));
+      }
+    }
+    throw new Error("No account has neurons left today (resets 00:00 UTC).");
   }
 
   function addResult(blob, label) {
@@ -315,8 +364,8 @@ export default function Home() {
       return;
     }
 
-    const acc = accounts.find((a) => a.id === account);
-    if (!acc) {
+    const start = accounts.findIndex((a) => a.id === account);
+    if (start < 0) {
       setError("Add an account first.");
       return;
     }
@@ -329,11 +378,11 @@ export default function Home() {
 
       // New random seed every time so the result is never the same image again
       const seed = Math.floor(Math.random() * 2147483647);
-      const meta = { prompt, model: genModel, pair, seed, account: acc.name };
+      const meta = { prompt, model: genModel, pair, seed };
 
       if (pair) {
         // One square image; the crops are framed by hand afterwards
-        const sq = await callGen(acc, {
+        const { blob: sq, acc } = await genWithRotation(start, {
           prompt: buildPairPrompt(prompt),
           model: genModel,
           width: PAIR_SQ,
@@ -342,7 +391,14 @@ export default function Home() {
           blobs: refBlobs,
         });
         keep(
-          { ...meta, sentPrompt: buildPairPrompt(prompt), size: "pair", width: PAIR_SQ, height: PAIR_SQ },
+          {
+            ...meta,
+            account: acc.name,
+            sentPrompt: buildPairPrompt(prompt),
+            size: "pair",
+            width: PAIR_SQ,
+            height: PAIR_SQ,
+          },
           sq,
           refBlobs
         );
@@ -357,7 +413,7 @@ export default function Home() {
           [width, height] = size.split("x").map(Number);
         }
         const [gw, gh] = fitGen(width, height);
-        const blob = await callGen(acc, {
+        const { blob, acc } = await genWithRotation(start, {
           prompt,
           model: genModel,
           width: gw,
@@ -365,7 +421,7 @@ export default function Home() {
           seed,
           blobs: refBlobs,
         });
-        keep({ ...meta, size, width: gw, height: gh }, blob, refBlobs);
+        keep({ ...meta, account: acc.name, size, width: gw, height: gh }, blob, refBlobs);
         setResultBlob(blob);
         addResult(blob, "image");
         setMode("single");
@@ -551,6 +607,11 @@ export default function Home() {
 
       {error && <div className="err">{error}</div>}
       {saved && <div className="acc-msg">{saved}</div>}
+      {toast && (
+        <div role="status" style={TOAST_STYLE}>
+          {toast}
+        </div>
+      )}
 
       {mode === "pair" && squareBlob && <PairCropper key={runId} blob={squareBlob} />}
 

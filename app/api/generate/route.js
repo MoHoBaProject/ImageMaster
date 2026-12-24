@@ -129,7 +129,11 @@ export async function POST(req) {
     const msg =
       data?.errors?.map((e) => e.message).join("\n") ||
       `Cloudflare error (${res.status})`;
-    return json({ error: msg }, res.status || 500);
+    // Daily free neurons used up: the client switches to the next account
+    const noNeurons = (data?.errors || []).some(
+      (e) => e.code === 4006 || e.code === 3036 || /daily free allocation/i.test(e.message || "")
+    );
+    return json({ error: msg, noNeurons }, res.status || 500);
   }
 
   const b64 = data.result?.image;

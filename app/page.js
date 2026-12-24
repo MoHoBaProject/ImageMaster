@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { buildPairPrompt } from "./pairHint";
 import BgRemover from "./components/BgRemover";
 import PairCropper, { PAIR_SQ } from "./components/PairCropper";
-import { imgSize, saveAs } from "./lib/image";
+import { imgSize, saveAs, shrinkImage } from "./lib/image";
 
 const MODELS = [
   { id: "flux-2-klein-9b", label: "FLUX.2 klein 9B (recommended)" },
@@ -271,9 +271,9 @@ export default function Home() {
     fd.append("token", acc.token);
     // New random seed every time so the result is never the same image again
     fd.append("seed", String(Math.floor(Math.random() * 2147483647)));
-    // Original images, no resizing
+    // Shrink references: any upload size works, avoids error 413
     for (let i = 0; i < blobs.length; i++) {
-      fd.append(`image_${i}`, blobs[i], `input_${i}.jpg`);
+      fd.append(`image_${i}`, await shrinkImage(blobs[i]), `input_${i}.jpg`);
     }
     const res = await fetch("/api/generate", { method: "POST", body: fd, cache: "no-store" });
     const data = await res.json().catch(() => ({}));

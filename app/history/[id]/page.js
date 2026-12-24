@@ -87,6 +87,24 @@ export default function HistoryItem() {
           <button className="sec" type="button" onClick={remove}>
             Delete
           </button>
+
+          <label>Page link</label>
+          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <a
+              href={window.location.href}
+              style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere", color: "inherit" }}
+            >
+              {window.location.href}
+            </a>
+            <button
+              className="sec"
+              type="button"
+              style={{ width: "auto", margin: 0 }}
+              onClick={() => copy("link", window.location.href)}
+            >
+              {copied === "link" ? "Copied ✓" : "Copy"}
+            </button>
+          </div>
         </>
       )}
     </main>

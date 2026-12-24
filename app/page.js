@@ -5,6 +5,7 @@ import { buildPairPrompt } from "./pairHint";
 import BgRemover from "./components/BgRemover";
 import PairCropper, { PAIR_SQ } from "./components/PairCropper";
 import { imgSize, saveAs, shrinkImage } from "./lib/image";
+import { saveHistory } from "./lib/history";
 
 const MODELS = [
   { id: "flux-2-klein-9b", label: "FLUX.2 klein 9B (recommended)" },
@@ -67,6 +68,7 @@ export default function Home() {
   const [runId, setRunId] = useState(0);
   const resultUrlsRef = useRef([]);
   const [error, setError] = useState("");
+  const [saved, setSaved] = useState("");
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -261,7 +263,7 @@ export default function Home() {
   }
 
   // One generation call. Returns the image as a Blob.
-  async function callGen(acc, { prompt: p, model: m, width, height, blobs }) {
+  async function callGen(acc, { prompt: p, model: m, width, height, seed, blobs }) {
     const fd = new FormData();
     fd.append("prompt", p);
     fd.append("model", m);
@@ -269,8 +271,7 @@ export default function Home() {
     fd.append("height", String(height));
     fd.append("accountId", acc.accountId);
     fd.append("token", acc.token);
-    // New random seed every time so the result is never the same image again
-    fd.append("seed", String(Math.floor(Math.random() * 2147483647)));
+    fd.append("seed", String(seed));
     // Shrink references: any upload size works, avoids error 413
     for (let i = 0; i < blobs.length; i++) {
       fd.append(`image_${i}`, await shrinkImage(blobs[i]), `input_${i}.jpg`);
@@ -291,8 +292,17 @@ export default function Home() {
     setResults((prev) => [...prev, { url, name, label }]);
   }
 
+  // Runs in the background so the result shows without waiting
+  function keep(meta, output, refs) {
+    setSaved("Saving to history...");
+    saveHistory(meta, output, refs)
+      .then(() => setSaved("Saved to history ✓"))
+      .catch((e) => setSaved(`History not saved: ${e.message}`));
+  }
+
   async function onSubmit() {
     setError("");
+    setSaved("");
     setResults([]);
     setResultBlob(null);
     setSquareBlob(null);
@@ -317,6 +327,10 @@ export default function Home() {
       // Text-only models cannot use reference images: switch to FLUX.2 dev
       const genModel = refBlobs.length && TEXT_ONLY.includes(model) ? "flux-2-dev" : model;
 
+      // New random seed every time so the result is never the same image again
+      const seed = Math.floor(Math.random() * 2147483647);
+      const meta = { prompt, model: genModel, pair, seed, account: acc.name };
+
       if (pair) {
         // One square image; the crops are framed by hand afterwards
         const sq = await callGen(acc, {
@@ -324,8 +338,14 @@ export default function Home() {
           model: genModel,
           width: PAIR_SQ,
           height: PAIR_SQ,
+          seed,
           blobs: refBlobs,
         });
+        keep(
+          { ...meta, sentPrompt: buildPairPrompt(prompt), size: "pair", width: PAIR_SQ, height: PAIR_SQ },
+          sq,
+          refBlobs
+        );
         setSquareBlob(sq);
         setRunId((n) => n + 1);
         setMode("pair");
@@ -342,8 +362,10 @@ export default function Home() {
           model: genModel,
           width: gw,
           height: gh,
+          seed,
           blobs: refBlobs,
         });
+        keep({ ...meta, size, width: gw, height: gh }, blob, refBlobs);
         setResultBlob(blob);
         addResult(blob, "image");
         setMode("single");
@@ -528,6 +550,7 @@ export default function Home() {
       </button>
 
       {error && <div className="err">{error}</div>}
+      {saved && <div className="acc-msg">{saved}</div>}
 
       {mode === "pair" && squareBlob && <PairCropper key={runId} blob={squareBlob} />}
 

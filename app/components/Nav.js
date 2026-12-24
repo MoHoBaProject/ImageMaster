@@ -7,6 +7,7 @@ import "./nav.css";
 
 const PAGES = [
   { href: "/", label: "Home" },
+  { href: "/history", label: "History" },
   { href: "/resize", label: "Resize" },
   { href: "/remove-bg", label: "Remove BG" },
   { href: "/remove-bg-special", label: "Remove BG Special" },
@@ -20,7 +21,10 @@ export default function Nav() {
     setOpen(false);
   }, [path]);
 
-  const current = PAGES.find((p) => p.href === path) || PAGES[0];
+  const current =
+    PAGES.find((p) => p.href === path) ||
+    PAGES.find((p) => p.href !== "/" && path.startsWith(`${p.href}/`)) ||
+    PAGES[0];
 
   return (
     <nav className="nav">

@@ -140,3 +140,23 @@ button.acc-toggle { margin-top: 10px; padding: 10px; font-size: 14px; text-align
 .acc-info { flex: 1; min-width: 0; font-size: 14px; }
 .acc-info .acc-msg { margin-top: 2px; }
 .acc-item button { width: auto; margin-top: 0; padding: 6px 12px; font-size: 13px; }
+
+.grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.grid img {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  display: block;
+  border-radius: 8px;
+  border: 1px solid #262c3a;
+}
+
+.box {
+  padding: 10px 12px;
+  background: #141822;
+  border: 1px solid #262c3a;
+  border-radius: 10px;
+  font-size: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

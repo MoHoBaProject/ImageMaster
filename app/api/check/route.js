@@ -31,7 +31,8 @@ export async function POST(req) {
           Authorization: `Bearer ${token}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ prompt: "a" }),
+        // Very short prompts can trigger false NSFW errors
+        body: JSON.stringify({ prompt: "a red apple on a wooden table", steps: 1 }),
       }
     );
   } catch (e) {
@@ -48,6 +49,11 @@ export async function POST(req) {
   const noNeurons = errs.some(
     (e) => e.code === 4006 || e.code === 3036 || /daily free allocation/i.test(e.message || "")
   );
+
+  // The content filter answered, so the request passed the account and quota checks
+  if (!noNeurons && errs.some((e) => /nsfw/i.test(e.message || ""))) {
+    return json({ ok: true });
+  }
 
   const error = noNeurons
     ? "No neurons left today (resets 00:00 UTC)."

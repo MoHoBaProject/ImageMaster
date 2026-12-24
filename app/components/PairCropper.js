@@ -8,6 +8,9 @@ export const PAIR_SQ = 2048;
 const OUT_LAND = [2048, 1152];
 const OUT_PORT = [1152, 2048];
 
+// Inner guide insets: "vertical horizontal" (not exported)
+const SAFE = { land: "10% 5%", port: "5% 10%" };
+
 // Frame size as a fraction of the image width / height.
 // s = 1 is the biggest frame of that ratio that fits inside the image.
 function frameFrac(kind, s, sw, sh) {
@@ -193,7 +196,7 @@ export default function PairCropper({ blob, native = false, name, register }) {
           top: `${(st.cy - hf / 2) * 100}%`,
           width: `${wf * 100}%`,
           height: `${hf * 100}%`,
-          border: `3px solid ${color}`,
+          border: `3px dashed ${color}`,
           background: `${color}22`,
           boxSizing: "border-box",
           cursor: "grab",
@@ -201,6 +204,14 @@ export default function PairCropper({ blob, native = false, name, register }) {
           zIndex: z,
         }}
       >
+        <div
+          style={{
+            position: "absolute",
+            inset: SAFE[kind],
+            border: `1px solid ${color}`,
+            pointerEvents: "none",
+          }}
+        />
         <span
           style={{
             position: "absolute",

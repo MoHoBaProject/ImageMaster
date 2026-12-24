@@ -7,6 +7,18 @@ import { makeZip } from "../lib/zip";
 
 const MAX = 7;
 
+// "office-desk-night" -> "office-desk-202611241155" (local time)
+function zipName(name) {
+  const cut = name.lastIndexOf("-");
+  const base = cut > 0 ? name.slice(0, cut) : name;
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  const stamp = [d.getFullYear(), d.getMonth() + 1, d.getDate(), d.getHours(), d.getMinutes()]
+    .map(pad)
+    .join("");
+  return `${base}-${stamp}.zip`;
+}
+
 function loadImage(blob) {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -68,7 +80,7 @@ export default function ResizePage() {
         used.add(base);
         crops.forEach((c) => files.push({ name: `${base}-${c.tag}.${ext}`, blob: c.blob }));
       }
-      saveBlob(await makeZip(files), `imagemaster-${Date.now()}.zip`);
+      saveBlob(await makeZip(files), zipName(items[0].name));
     } catch (e) {
       setError(e.message);
     } finally {
